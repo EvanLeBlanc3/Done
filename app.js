@@ -812,10 +812,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.1</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.2</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.1', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.2', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
@@ -1498,6 +1498,84 @@ function allTimeAvg() {
   return sc.length >= 14 ? mean(sc) : null;
 }
 function rolling7(vals) { return vals.map((v, i) => { const w = vals.slice(Math.max(0, i - 6), i + 1).filter(z => z != null); return v == null || w.length < 3 ? null : mean(w); }); }
+const median = a => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fmtBig = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString();
+// a friendly grading curve (win rate 0–100 -> letter)
+const GRADES = [[90, 'A+'], [85, 'A'], [80, 'A−'], [75, 'B+'], [70, 'B'], [65, 'B−'], [60, 'C+'], [55, 'C'], [50, 'C−'], [40, 'D']];
+const gradeOf = p => { for (const g of GRADES) if (p >= g[0]) return g[1]; return 'F'; };
+const IDENTITY = { rest: ['The Dreamer', 'sleep and rest'], body: ['The Athlete', 'movement'], food: ['The Chef', 'food'], mind: ['The Scholar', 'learning and growth'], people: ['The Social Butterfly', 'connection'], joy: ['The Sunbeam', 'joy and feelings'], routine: ['The Clockmaker', 'routines'], will: ['The Iron Will', 'willpower'], other: ['The Original', 'your own habits'] };
+const MOVIES = { 'The Machine': ['Sci-Fi Thriller', 'Humans were never this efficient.'], 'The Clockwork': ['Documentary', 'A quiet, devoted study of routine.'], 'The Climber': ['Sports Drama', 'Slow start. Triumphant third act.'], 'The Weekend Warrior': ['Action Adventure', 'Saves the best scenes for the weekend.'], 'The Weekday Pro': ['Workplace Comedy', 'Thrives wherever there’s a schedule.'], 'The Steady Hand': ['Feel-Good Drama', 'No twists. Just good things, on repeat.'], 'The Fresh Starter': ['Coming-of-Age', 'Every episode begins again, and that’s the charm.'] };
+const SEASONS = [['Winter', '❄️', [11, 0, 1]], ['Spring', '🌸', [2, 3, 4]], ['Summer', '☀️', [5, 6, 7]], ['Fall', '🍂', [8, 9, 10]]];
+const verdictOf = p => p >= .9 ? ['🏆', 'Legendary'] : p >= .75 ? ['🔥', 'Crushing it'] : p >= .6 ? ['👍', 'Solid'] : p >= .45 ? ['💪', 'Scrappy'] : p >= .3 ? ['🛟', 'Survived'] : ['🌱', 'Fresh start next'];
+// how many days in a row you were at / above (hot) or below (cold) your average score
+function runsAround(keys, infos, avg) {
+  let hot = { n: 0 }, cold = { n: 0 }, ch = 0, cc = 0, hs = null, cs = null;
+  keys.forEach(k => {
+    const inf = infos[k];
+    if (inf.any && inf.score >= avg) { if (!ch) hs = k; ch++; if (ch > hot.n) hot = { n: ch, start: hs, end: k }; } else ch = 0;
+    if (inf.any && inf.score < avg) { if (!cc) cs = k; cc++; if (cc > cold.n) cold = { n: cc, start: cs, end: k }; } else cc = 0;
+  });
+  return { hot, cold };
+}
+// the biggest one-day jump up and the biggest drop between two days in a row
+function biggestSwings(keys, infos) {
+  let up = null, dn = null;
+  for (let i = 1; i < keys.length; i++) {
+    const a = infos[keys[i - 1]], b = infos[keys[i]]; if (!a.any || !b.any) continue;
+    const d = b.score - a.score, o = { d, from: keys[i - 1], to: keys[i], a: a.score, b: b.score };
+    if (!up || d > up.d) up = o; if (!dn || d < dn.d) dn = o;
+  }
+  return { up, dn };
+}
+// two habits you tend to win on the same days, and two that rarely land together
+function habitPairs(keys) {
+  const rows = rowsFor(keys); if (rows.length < 8) return null;
+  const hr = habitRates(keys).filter(o => o.a >= 8).sort((a, b) => b.a - a.a).slice(0, 14); let duo = null, odd = null;
+  for (let i = 0; i < hr.length; i++) for (let j = i + 1; j < hr.length; j++) {
+    const A = hr[i].q, B = hr[j].q; let n = 0, both = 0, either = 0;
+    rows.forEach(r => { const x = r.m[A.id], y = r.m[B.id]; if (x === undefined || y === undefined) return; n++; if (x === 1 && y === 1) both++; if (x === 1 || y === 1) either++; });
+    if (n < 8 || either < 5) continue;
+    const o = { A, B, n, both, either, j: both / either };
+    if (both >= 4 && (!duo || o.j > duo.j)) duo = o;
+    if (!odd || o.j < odd.j) odd = o;
+  }
+  if (!duo || !odd) return null;
+  if ((duo.A === odd.A && duo.B === odd.B) || odd.j > duo.j - .15) odd = null;
+  return { duo, odd };
+}
+function energyByWeekday(keys) {
+  const b = Array.from({ length: 7 }, () => []);
+  keys.forEach(k => { const e = rated(k, 'energy'); if (e != null) b[parseKey(k).getDay()].push(e); });
+  return b.map(a => ({ avg: a.length ? mean(a) : null, n: a.length }));
+}
+// words that show up in notes on your better-scoring days more than on your tougher ones
+function bestDayWords(keys, infos) {
+  const noted = keys.filter(k => hasNote(k) && infos[k].any); if (noted.length < 6) return null;
+  const med = median(noted.map(k => infos[k].score)), hi = {}, lo = {};
+  noted.forEach(k => {
+    const tgt = infos[k].score >= med ? hi : lo, seen = new Set();
+    (state.days[k].note.toLowerCase().match(/[a-z’']{3,}/g) || []).forEach(w => { w = w.replace(/[’']s$/, ''); if (w.length < 3 || STOP.has(w) || seen.has(w)) return; seen.add(w); tgt[w] = (tgt[w] || 0) + 1; });
+  });
+  const list = Object.keys(hi).map(w => ({ w, n: hi[w], d: hi[w] - (lo[w] || 0) })).filter(o => o.n >= 2 && o.d >= 1).sort((a, b) => b.d - a.d || b.n - a.n).slice(0, 5);
+  return list.length >= 3 ? list : null;
+}
+function seasonStats(R) {
+  const b = [[], [], [], []]; R.data.forEach(k => { const m = parseKey(k).getMonth(), si = SEASONS.findIndex(s => s[2].includes(m)); b[si].push(R.infos[k].score); });
+  const vals = b.map(a => a.length >= 10 ? mean(a) : null); if (vals.filter(x => x != null).length < 3) return null;
+  let hi = -1, lo = -1; vals.forEach((v, i) => { if (v == null) return; if (hi < 0 || v > vals[hi]) hi = i; if (lo < 0 || v < vals[lo]) lo = i; });
+  return { vals, hi, lo };
+}
+// real-world counts from the habits you said Yes to
+function tallyItems(w) {
+  const g = id => w[id] || 0, out = [], add = (n, label, text) => { if (n > 0) out.push({ n, label, text }); };
+  add(g('steps'), 'steps (10K on each win)', fmtBig(g('steps') * 10000));
+  add(g('water'), 'liters of water (3 L a win)', String(g('water') * 3));
+  add(g('read'), 'chapters read'); add(g('record'), 'records spun'); add(g('scratch'), 'meals from scratch');
+  add(g('mom') + g('dad') + g('sibs'), 'calls to family'); add(g('laugh'), 'days you laughed'); add(g('workout'), 'workouts'); add(g('walk'), 'walks taken');
+  add(g('kind') + g('compliment'), 'kind acts & compliments'); add(g('seefriend'), 'friend hangouts'); add(g('newthing'), 'new things tried'); add(g('artist'), 'new artists found');
+  add(g('photo'), 'photos taken'); add(g('journal'), 'journal entries'); add(g('skill'), 'skill sessions'); add(g('outside'), 'days outside 30+ min');
+  return out.sort((a, b) => b.n - a.n).slice(0, 6);
+}
 
 /* ============================================================
    TRENDS — deep-dive cards
@@ -1856,6 +1934,35 @@ function extendRecap(R) {
   R.endStreaks = state.questions.filter(isActive).map(q => ({ q, n: endStreak(q, R.r.end) })).filter(o => o.n >= 3).sort((a, b) => b.n - a.n).slice(0, 4);
   const wn = k.filter(x => hasNote(x)).map(x => ({ k: x, w: noteWords(state.days[x].note) }));
   R.writing = wn.length >= 3 ? { notes: wn.length, words: wn.reduce((s, o) => s + o.w, 0), longest: wn.reduce((b, o) => !b || o.w > b.w ? o : b, null) } : null;
+
+  // ---- fun, v2.2: a typical day, hot hand, swings, duos, ghosts, tallies, report card, weather ...
+  const full = R.data.filter(x => { const i = R.infos[x]; return i.total && i.answered >= Math.ceil(i.total * .8); });
+  R.typ = null;
+  if (full.length >= 5) { const wv = full.map(x => R.infos[x].wins); R.typ = { n: full.length, med: Math.round(median(wv)), min: Math.min(...wv), max: Math.max(...wv), medScore: median(full.map(x => R.infos[x].score)) }; }
+  const ra = R.data.length >= 7 && R.avg != null ? runsAround(k, R.infos, R.avg) : null;
+  R.hotCold = ra && ra.hot.n >= 3 ? ra : null;
+  const sw = R.data.length >= 5 ? biggestSwings(k, R.infos) : { up: null, dn: null };
+  R.swing = sw.up && sw.dn && sw.up.d >= .1 && sw.dn.d <= -.1 ? sw : null;
+  R.pairs = habitPairs(k);
+  R.ghost = state.questions.map(q => { let bl = 0, dys = 0; R.data.forEach(x => { if (!applies(q, x)) return; dys++; if (!isAns(R.infos[x].a[q.id])) bl++; }); return { q, bl, dys }; }).filter(o => o.bl >= 3 && o.dys >= 5).sort((a, b) => b.bl / b.dys - a.bl / a.dys || b.bl - a.bl).slice(0, 3);
+  const wmap = {}; hr.forEach(o => wmap[o.q.id] = o.w); R.tallyItems = tallyItems(wmap); R.stepWins = wmap.steps || 0;
+  R.clean = hr.filter(o => o.q.good === 0 && o.a >= 2).sort((a, b) => b.rate - a.rate || b.a - a.a);
+  R.ident = R.cats.length >= 3 ? R.cats.slice(0, 2).map(o => ({ c: o.c, rate: o.rate, idn: IDENTITY[o.c.id] || IDENTITY.other })) : null;
+  R.report = R.cats.length >= 3 ? { overall: gradeOf(pct(R.avg)), rows: R.cats.slice(0, 6).map(o => ({ c: o.c, rate: o.rate, g: gradeOf(pct(o.rate)) })) } : null;
+  const rm = R.rs.m.dist; R.weather = R.rs.m.n >= 4 ? { sun: rm[3] + rm[4], part: rm[2], rain: rm[0] + rm[1], n: R.rs.m.n } : null;
+  R.moodGap = null;
+  { const pairs = k.filter(x => rated(x, 'mood') != null && R.infos[x].any && R.infos[x].scorable > 0); if (pairs.length >= 6) { const med = median(pairs.map(x => R.infos[x].score)); const happy = pairs.filter(x => rated(x, 'mood') >= 4 && R.infos[x].score < med).length, grind = pairs.filter(x => rated(x, 'mood') <= 2 && R.infos[x].score >= med).length; if (happy + grind >= 2) R.moodGap = { happy, grind, n: pairs.length }; } }
+  R.eWk = null;
+  if (v !== 'week') { const e = energyByWeekday(k); if (e.filter(o => o.n >= 2).length >= 4) R.eWk = e; }
+  R.bestWords = bestDayWords(k, R.infos);
+  R.seasons = v === 'year' ? seasonStats(R) : null;
+  R.monthSwing = null;
+  if (v === 'year') { const mv = R.mon.map((x, i) => ({ x, i })).filter(o => o.x != null); if (mv.length >= 3) { const hi = mv.reduce((b, o) => o.x > b.x ? o : b), lo = mv.reduce((b, o) => o.x < b.x ? o : b); if (hi.i !== lo.i && hi.x - lo.x >= .04) R.monthSwing = { hi, lo }; } }
+  R.mf = null; R.wkVs = null;
+  if (v !== 'week') { const mo = [], fr = []; R.data.forEach(x => { const d = parseKey(x).getDay(); if (d === 1) mo.push(R.infos[x].score); if (d === 5) fr.push(R.infos[x].score); }); if (mo.length >= 3 && fr.length >= 3) R.mf = { a: mean(mo), b: mean(fr) }; }
+  else { const wk = [], we = []; R.data.forEach(x => { const d = parseKey(x).getDay(); (d === 0 || d === 6 ? we : wk).push(R.infos[x].score); }); if (wk.length >= 2 && we.length >= 1) R.wkVs = { a: mean(wk), b: mean(we) }; }
+  const stk = overallStreaks(), nxt = STREAK_MS.find(a => !(state.milestones && state.milestones[('streak:' + a[0])]));
+  R.nextTrophy = nxt && nxt[0] > stk.cur ? { n: nxt[0], title: nxt[1], cur: stk.cur } : null;
   return R;
 }
 
@@ -1871,6 +1978,8 @@ function buildSlides(R) {
   const tile = (n, l) => '<div><b>' + cnt(n) + '</b><small>' + l + '</small></div>';
   const tileT = (t, l) => '<div><b>' + esc(t) + '</b><small>' + l + '</small></div>';
   const goodMood = RS.m.n ? (RS.m.dist[3] + RS.m.dist[4]) / RS.m.n : 0;
+  const ptsW = n => n + (n === 1 ? ' point' : ' points');
+  const rowDate = k => WEEKDAYS[parseKey(k).getDay()].slice(0, 3) + ', ' + fmtDate(k);
 
   // intro
   S.push({ dur: 4800, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
@@ -1893,6 +2002,12 @@ function buildSlides(R) {
       tileT(pct(R.data.length / Math.max(1, R.keys.length)) + '%', 'of days you checked in') + tileT(String(avgAns), 'answers per day') +
       (R.times.total ? tileT(pct(R.times.same / R.times.total) + '%', 'finished the same day') : tileT(String(R.perfect), 'perfect days')) + tileT(String(R.gap ? R.gap.n : 0), R.gap && R.gap.n === 1 ? 'day: longest break' : 'days: longest break') + '</div>' +
       '<div class="rc-sub">' + R.data.length + ' of ' + R.keys.length + ' days had a check-in.</div>');
+  }
+
+  // a typical day
+  if (R.typ) {
+    add('<div class="rc-kicker">A typical day</div><div class="rc-big">' + cnt(R.typ.med) + '</div><div class="rc-title">habits won on a typical day</div><div class="rc-chip">Range: ' + R.typ.min + ' to ' + R.typ.max + ' wins</div>' +
+      '<div class="rc-sub">Your middle day, across ' + R.typ.n + ' full check-ins, landed at ' + pct(R.typ.medScore) + '%.</div>');
   }
 
   // win rate (vs last period, and vs your all-time average)
@@ -1918,7 +2033,7 @@ function buildSlides(R) {
       '<div class="rc-sub">Share of your habits won each ' + (v === 'year' ? 'month' : 'day') + '.</div>', { dur: 7000 });
   }
 
-  // mood & energy: averages, then the line, the spread, and mood vs score
+  // mood & energy: averages, then the line, the spread, mood vs score, the weather, and the gap between score and mood
   if (RS.m.n >= 2 || RS.e.n >= 2) {
     const useM = RS.m.n >= 2, main = useM ? RS.m : RS.e, kind = useM ? 'mood' : 'energy', pm = useM ? PS.m : PS.e;
     let mchips = '';
@@ -1938,14 +2053,37 @@ function buildSlides(R) {
     add('<div class="rc-kicker">How your days felt</div><div class="rc-hero sm">' + pct(goodMood) + '%</div><div class="rc-title">were Good or Great</div>' + rcBars(dist, MOOD_WORDS, mxI) +
       (R.goodRun >= 3 ? '<div class="rc-chip">Longest run of good days: ' + R.goodRun + '</div>' : '') + '<div class="rc-sub">Most common mood: ' + MOOD_WORDS[mxI] + ' (' + dist[mxI] + ' day' + (dist[mxI] === 1 ? '' : 's') + ').</div>');
   }
+  if (R.weather) {
+    const W = R.weather, sp = W.sun / W.n, fc = sp >= .75 ? 'Forecast: clear skies and plenty of sunshine.' : sp >= .5 ? 'Forecast: mostly sunny, with a few clouds.' : sp >= .3 ? 'Forecast: a mix of sun and clouds.' : 'Forecast: cloudy, with a good chance of brighter days ahead.';
+    add('<div class="rc-kicker">Mood weather report</div><div class="rc-title">How the skies looked</div><div class="rc-tiles">' + tile(W.sun, '☀️ sunny days (Good or Great)') + tile(W.part, '⛅ partly cloudy (Okay)') + tile(W.rain, '🌧️ rainy days (Low or Rough)') + tileT(pct(sp) + '%', 'of rated days were sunny') + '</div><div class="rc-sub">' + fc + '</div>');
+  }
   if (R.mvs && Math.abs(R.mvs.hi - R.mvs.lo) >= .2) {
     add('<div class="rc-kicker">Score vs mood</div><div class="rc-title">' + (R.mvs.hi > R.mvs.lo ? 'Better days feel better' : 'Mood and score don’t line up') + '</div><div class="rc-fromto"><span>' + fmt1(R.mvs.lo) + '</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + fmt1(R.mvs.hi) + '</b></div>' +
       '<div class="rc-sub">Average mood on your tougher-scoring days vs. your better-scoring ones (' + R.mvs.n + ' rated days).</div>');
   }
+  if (R.moodGap) {
+    add('<div class="rc-kicker">Score vs feeling</div><div class="rc-title">When the numbers and the vibes disagree</div><div class="rc-tiles">' + tile(R.moodGap.happy, '“Happy anyway” days') + tile(R.moodGap.grind, '“Winning but weary” days') + '</div>' +
+      '<div class="rc-sub">Happy anyway: mood 4+ on a below-median score. Winning but weary: mood 2 or lower on an above-median score.</div>');
+  }
+  if (R.eWk) {
+    const ord = R.dowOrder, vals = ord.map(d => R.eWk[d].n >= 2 ? R.eWk[d].avg : null); let hi = -1, lo = -1; vals.forEach((x, i) => { if (x == null) return; if (hi < 0 || x > vals[hi]) hi = i; if (lo < 0 || x < vals[lo]) lo = i; });
+    if (hi >= 0 && hi !== lo) add('<div class="rc-kicker">Energy by weekday</div><div class="rc-hero sm">' + WEEKDAYS[ord[hi]] + 's</div><div class="rc-sub">charge you up the most (energy ' + fmt1(vals[hi]) + '). Lowest: ' + WEEKDAYS[ord[lo]] + 's at ' + fmt1(vals[lo]) + '.</div>' + rcBars(vals, ord.map(d => WEEKDAYS[d].charAt(0)), hi));
+  }
 
-  // by the numbers
+  // by the numbers, then the real-world tally and clean days
   add('<div class="rc-kicker">By the numbers</div><div class="rc-title">Every answer, tallied</div><div class="rc-tiles">' + tile(T.wins, 'wins') + tile(T.miss, 'misses') + tile(T.yes, 'Yes answers') + tile(T.no, 'No answers') + '</div>' +
     '<div class="rc-sub">A win is the answer you were going for: Yes for habits to build, No for ones to avoid.' + (T.skip ? ' ' + T.skip.toLocaleString() + ' skipped.' : '') + (T.blank ? ' ' + T.blank.toLocaleString() + ' left blank.' : '') + '</div>');
+  if (R.tallyItems.length >= 3) {
+    const miles = R.tallyItems.some(o => o.label.startsWith('steps')) ? R.stepWins * 5 : 0;
+    add('<div class="rc-kicker">The tally</div><div class="rc-title">What you actually did</div><div class="rc-tiles">' + R.tallyItems.map(o => o.text ? tileT(o.text, o.label) : tile(o.n, o.label)).join('') + '</div>' +
+      '<div class="rc-sub">Counting every day you said Yes.' + (miles >= 5 ? ' Those steps add up to roughly ' + miles.toLocaleString() + ' miles on foot (at about 2,000 steps a mile).' : '') + '</div>', { dur: 7000 });
+  }
+  if (R.clean.length >= 2) {
+    const tot = R.clean.reduce((s, o) => s + o.w, 0), den = R.clean.reduce((s, o) => s + o.a, 0);
+    add('<div class="rc-kicker">Clean slate</div><div class="rc-title">Habits you avoided</div><div class="rc-list">' +
+      R.clean.slice(0, 4).map((o, i) => lrow('✓', habitBase(o.q), 'clean on ' + o.w + ' of ' + o.a + ' answered days', pct(o.rate) + '%')).join('') + '</div>' +
+      '<div class="rc-sub">Overall, you stayed clean on ' + tot + ' of ' + den + ' answers (' + pct(tot / Math.max(1, den)) + '%).</div>', { dur: 6500 });
+  }
 
   // the period in color
   if (R.data.length >= 2) {
@@ -1969,6 +2107,12 @@ function buildSlides(R) {
     S.push({ dur: 6500, bg: rcBg(bgi++), html: '<div class="rc-kicker">At a glance</div><div class="rc-title">Your ' + word + ' in color</div>' + body });
   }
 
+  // week: a verdict for every day
+  if (v === 'week' && R.data.length >= 3) {
+    add('<div class="rc-kicker">Day by day</div><div class="rc-title">The daily verdicts</div><div class="rc-list">' +
+      R.data.map(d => { const vd = verdictOf(R.infos[d].score); return lrow(vd[0], WEEKDAYS[parseKey(d).getDay()], vd[1] + ' · ' + fmtDate(d), pct(R.infos[d].score) + '%'); }).join('') + '</div>', { dur: 7000 });
+  }
+
   // top habit
   if (R.rates.length) {
     const t = R.rates[0], rest = R.rates.slice(1, 3);
@@ -1983,7 +2127,14 @@ function buildSlides(R) {
       R.winCounts.map((o, i) => lrow(String(i + 1), habitName(o.q), 'won on ' + o.w + ' of ' + o.a + ' days answered', o.w + '×')).join('') + '</div><div class="rc-sub">The habits you won on the most days.</div>', { dur: 6500 });
   }
 
-  // categories, and how they moved
+  // dynamic duo & odd couple
+  if (R.pairs) {
+    const P = R.pairs, card = (small, o, line) => '<div class="rc-card"><small>' + small + '</small><b>' + esc(habitBase(o.A)) + ' + ' + esc(habitBase(o.B)) + '</b><span>' + line + '</span></div>';
+    add('<div class="rc-kicker">Habit chemistry</div><div class="rc-title">Who goes with who</div>' + card('👯 Dynamic duo', P.duo, 'both won on ' + P.duo.both + ' of ' + P.duo.n + ' days they were both answered') +
+      (P.odd ? card('🥊 Odd couple', P.odd, 'both won on only ' + P.odd.both + ' of ' + P.odd.n + ' days') : '') + '<div class="rc-sub">Wins that tend to land on the same days, and wins that rarely do.</div>', { dur: 7000 });
+  }
+
+  // categories, how they moved, who you are, and the report card
   if (R.cats.length >= 2) {
     const best = R.cats[0], worst = R.cats[R.cats.length - 1];
     add('<div class="rc-kicker">By area of life</div><div class="rc-title">Where you shine</div><div class="rc-cats">' + R.cats.map(o => '<div class="rc-cat"><span class="em">' + o.c.emoji + '</span><span class="nm">' + esc(o.c.name) + '</span><b>' + pct(o.rate) + '%</b><span class="trk"><i style="--w:' + pct(o.rate) + '%"></i></span></div>').join('') + '</div>' +
@@ -1993,6 +2144,14 @@ function buildSlides(R) {
     add('<div class="rc-kicker">Areas, vs ' + esc(R.prev.label) + '</div><div class="rc-title">Which areas moved</div><div class="rc-list">' +
       R.catDelta.map(o => lrow(arrowOf(o.d), o.c.emoji + ' ' + o.c.name, 'was ' + pct(o.from) + '% · ' + (o.d >= 0 ? '+' : '−') + Math.abs(Math.round(o.d * 100)) + ' pts', pct(o.to) + '%', o.d > 0.005 ? 'up2' : o.d < -0.005 ? 'dn2' : '')).join('') + '</div>', { dur: 7000 });
   }
+  if (R.ident) {
+    const A = R.ident[0], B = R.ident[1];
+    add('<div class="rc-kicker">Your habit identity</div><div class="rc-hero sm">' + esc(A.idn[0]) + '</div><div class="rc-sub">' + A.c.emoji + ' ' + esc(A.c.name) + ' led the way, with ' + pct(A.rate) + '% of those habits won.</div><div class="rc-chip">Runner-up: ' + esc(B.idn[0]) + ' · ' + pct(B.rate) + '%</div>');
+  }
+  if (R.report) {
+    add('<div class="rc-kicker">Report card</div><div class="rc-big sm">' + esc(R.report.overall) + '</div><div class="rc-title">Your overall grade</div><div class="rc-list">' +
+      R.report.rows.slice(0, 5).map((o, i) => lrow(String(i + 1), o.c.emoji + ' ' + o.c.name, pct(o.rate) + '% won', o.g)).join('') + '</div><div class="rc-sub">Graded on a friendly curve: 85% and up is an A.</div>', { dur: 7000 });
+  }
 
   // flawless
   if (R.flawless.length) {
@@ -2001,7 +2160,7 @@ function buildSlides(R) {
       (R.flawless.length > 8 ? '<div class="rc-sub">+' + (R.flawless.length - 8) + ' more</div>' : '') + '<div class="rc-sub">Won every single time you answered it.</div>');
   }
 
-  // overall streak, then the habit streak leaderboard, then streaks you carried out
+  // overall streak, then the habit streak leaderboard, streaks you carried out, hot hand
   if (R.run >= 2) {
     add('<div class="rc-kicker">On a roll</div><div class="rc-big">' + cnt(R.run) + '</div><div class="rc-title">days in a row</div><div class="rc-sub">' + fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd) + ', every question answered</div>' +
       (R.topRuns.length === 1 ? '<div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.topRuns[0].q.color + '"><i></i>' + esc(habitName(R.topRuns[0].q)) + '</b><span>' + R.topRuns[0].n + ' days in a row</span></div>' : ''));
@@ -2014,6 +2173,11 @@ function buildSlides(R) {
   if (R.endStreaks.length >= 1) {
     add('<div class="rc-kicker">Still alive</div><div class="rc-title">Streaks you carried out of ' + (v === 'year' ? 'the year' : 'the ' + word) + '</div><div class="rc-list">' +
       R.endStreaks.map((o, i) => lrow(String(i + 1), habitName(o.q), 'still going on ' + fmtDate(R.r.end > todayKey() ? todayKey() : R.r.end), o.n + 'd')).join('') + '</div><div class="rc-sub">Keep them going into the next ' + word + '.</div>', { dur: 6500 });
+  }
+  if (R.hotCold) {
+    const H = R.hotCold.hot, Cd = R.hotCold.cold, rows = [lrow('🔥', 'Hot hand', fmtDate(H.start) + (H.n > 1 ? ' → ' + fmtDate(H.end) : '') + ' · at or above your average', H.n + 'd')];
+    if (Cd.n >= 2) rows.push(lrow('🧊', 'Cold spell', fmtDate(Cd.start) + (Cd.n > 1 ? ' → ' + fmtDate(Cd.end) : '') + ' · below your average', Cd.n + 'd'));
+    add('<div class="rc-kicker">Hot hand</div><div class="rc-title">Your longest hot and cold runs</div><div class="rc-list">' + rows.join('') + '</div><div class="rc-sub">Days in a row at or above (or below) your ' + avgP + '% average.</div>');
   }
 
   // timing
@@ -2029,10 +2193,26 @@ function buildSlides(R) {
     add('<div class="rc-kicker">Your best month</div><div class="rc-hero sm">' + MONTHS[bi] + '</div><div class="rc-sub">You averaged ' + pct(mx) + '% that month</div>' + rcBars(R.mon, MONTHS.map(m => m.charAt(0)), bi) +
       (R.leap && R.leap.d >= .05 ? '<div class="rc-chip">Biggest leap: ' + MONTHS[R.leap.i - 1].slice(0, 3) + ' → ' + MONTHS[R.leap.i].slice(0, 3) + ' (+' + pct(R.leap.d) + ' pts)</div>' : ''));
   }
+  if (R.monthSwing) {
+    const M = R.monthSwing;
+    add('<div class="rc-kicker">Month swing</div><div class="rc-title">Your highs and lows</div><div class="rc-fromto"><span>' + pct(M.lo.x) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(M.hi.x) + '%</b></div><div class="rc-sub">A ' + Math.round((M.hi.x - M.lo.x) * 100) + '-point swing, from ' + MONTHS[M.lo.i] + ' (lowest) to ' + MONTHS[M.hi.i] + ' (highest).</div>');
+  }
+  if (R.seasons) {
+    const SS = R.seasons, names = ['Win', 'Spr', 'Sum', 'Fall'];
+    add('<div class="rc-kicker">Your best season</div><div class="rc-hero sm">' + SEASONS[SS.hi][1] + ' ' + SEASONS[SS.hi][0] + '</div><div class="rc-sub">averaged ' + pct(SS.vals[SS.hi]) + '% · lowest: ' + SEASONS[SS.lo][0] + ' (' + pct(SS.vals[SS.lo]) + '%)</div>' + rcBars(SS.vals, names, SS.hi));
+  }
   // best week of the month / best quarter of the year
   if (R.chunks) {
     const C2 = R.chunks, kindW = C2.kind === 'week' ? 'week' : 'quarter';
     add('<div class="rc-kicker">Your best ' + kindW + '</div><div class="rc-hero sm">' + esc(C2.names[C2.hi]) + '</div><div class="rc-sub">averaged ' + pct(C2.vals[C2.hi]) + '% · lowest: ' + esc(C2.names[C2.lo]) + ' (' + pct(C2.vals[C2.lo]) + '%)</div>' + rcBars(C2.vals, C2.labels, C2.hi), { dur: 6500 });
+  }
+  // Monday vs Friday (month, year) or weekdays vs the weekend (week)
+  if (R.mf) {
+    const d = Math.round((R.mf.b - R.mf.a) * 100);
+    add('<div class="rc-kicker">Monday vs Friday</div><div class="rc-title">The week’s two ends</div><div class="rc-fromto"><span>' + pct(R.mf.a) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(R.mf.b) + '%</b></div><div class="rc-sub">' + (d > 0 ? 'Fridays beat Mondays by ' + ptsW(d) + '.' : d < 0 ? 'Mondays beat Fridays by ' + ptsW(Math.abs(d)) + '. Strong starter.' : 'Dead even.') + '</div>');
+  } else if (R.wkVs) {
+    const d = Math.round((R.wkVs.b - R.wkVs.a) * 100);
+    add('<div class="rc-kicker">Weekdays vs weekend</div><div class="rc-title">Work week or days off?</div><div class="rc-fromto"><span>' + pct(R.wkVs.a) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(R.wkVs.b) + '%</b></div><div class="rc-sub">' + (d > 0 ? 'The weekend ran ' + ptsW(d) + ' higher.' : d < 0 ? 'Weekdays ran ' + ptsW(Math.abs(d)) + ' higher.' : 'No difference at all.') + '</div>');
   }
   // when your perfect days land, and which weekdays you show up
   if (R.perfect >= 3) {
@@ -2060,7 +2240,7 @@ function buildSlides(R) {
     add('<div class="rc-kicker">Your best mood ' + (v === 'week' ? 'day' : v === 'month' ? 'weekday' : 'month') + '</div><div class="rc-hero sm">' + esc(nm) + '</div><div class="rc-sub">mood averaged ' + fmt1(MB.vals[MB.hi]) + (ev != null ? ' · energy ' + fmt1(ev) : '') + '</div>' + rcBars(MB.vals, MB.labels, MB.hi));
   }
 
-  // best day vs toughest day
+  // best day vs toughest day, and the biggest one-day swings
   const ex = R.extreme;
   if (ex.all.length >= 3 && ex.best && ex.worst && ex.best.k !== ex.worst.k) {
     const card = (cls, label, d) => {
@@ -2069,6 +2249,12 @@ function buildSlides(R) {
         (still.length ? '<em>Still won: ' + still.map(esc).join(', ') + '</em>' : '') + (note ? '<em>“' + esc(note.length > 70 ? note.slice(0, 67) + '…' : note) + '”</em>' : '') + '</div>';
     };
     add('<div class="rc-kicker">Highs & lows</div>' + card('hi', '🌟 Best day', ex.best) + card('lo', '🧗 Toughest day', ex.worst) + '<div class="rc-sub">Every ' + word + ' has both. You showed up for each.</div>', { dur: 7000 });
+  }
+  if (R.swing) {
+    const U = R.swing.up, D = R.swing.dn, line = o => pct(o.a) + '% → ' + pct(o.b) + '%';
+    add('<div class="rc-kicker">Biggest swings</div><div class="rc-title">Day-to-day drama</div>' +
+      '<div class="rc-card"><small>📈 Biggest jump</small><b>' + esc(rowDate(U.from)) + ' → ' + esc(rowDate(U.to)) + '</b><span>+' + Math.round(U.d * 100) + ' pts (' + line(U) + ')</span></div>' +
+      '<div class="rc-card"><small>📉 Biggest drop</small><b>' + esc(rowDate(D.from)) + ' → ' + esc(rowDate(D.to)) + '</b><span>−' + Math.abs(Math.round(D.d * 100)) + ' pts (' + line(D) + ')</span></div>', { dur: 6500 });
   }
 
   // personal records
@@ -2164,7 +2350,7 @@ function buildSlides(R) {
     }
   }
 
-  // slip-ups, and what you skipped
+  // slip-ups, what you skipped, and the habits you ghosted
   if (R.missCounts.length >= 2) {
     add('<div class="rc-kicker">Slip-ups</div><div class="rc-title">Where you slipped most</div><div class="rc-list">' +
       R.missCounts.map((o, i) => lrow(String(i + 1), habitName(o.q), 'out of ' + o.a + ' answers', o.m + '×')).join('') + '</div><div class="rc-sub">A miss is the answer you weren’t going for. For “avoid” habits, that means you did it.</div>', { dur: 6500 });
@@ -2173,6 +2359,10 @@ function buildSlides(R) {
     const t0 = R.skipTop[0];
     add('<div class="rc-kicker">Skipped</div><div class="rc-big">' + cnt(T.skip) + '</div><div class="rc-title">questions marked Skip</div><div class="rc-card"><small>Skipped most</small><b style="--c:' + t0.q.color + '"><i></i>' + esc(habitName(t0.q)) + '</b><span>' + t0.n + ' time' + (t0.n === 1 ? '' : 's') + '</span></div>' +
       '<div class="rc-sub">Skips don’t count for or against your score or streaks.</div>');
+  }
+  if (R.ghost.length >= 2) {
+    add('<div class="rc-kicker">Ghosted</div><div class="rc-title">Questions you left on read</div><div class="rc-list">' +
+      R.ghost.map((o, i) => lrow('👻', habitBase(o.q), 'blank on ' + o.bl + ' of ' + o.dys + ' check-in days', o.bl + '×')).join('') + '</div><div class="rc-sub">Left unanswered on days you did check in.</div>', { dur: 6500 });
   }
 
   // trophies
@@ -2192,6 +2382,24 @@ function buildSlides(R) {
       (haveSplit ? '<div class="rc-tiles"><div><b>' + cnt(pct(ns.withAvg), '%') + '</b><small>avg score on days with a note</small></div><div><b>' + cnt(pct(ns.withoutAvg), '%') + '</b><small>on days without</small></div></div>' : '') +
       (ns.top.length >= 3 ? '<div class="rc-pills">' + ns.top.slice(0, 6).map(x => '<div class="rc-pill">' + esc(x.w) + ' <b>' + x.n + '×</b></div>').join('') + '</div><div class="rc-sub">Words you keep coming back to</div>' : ''));
   }
+  if (R.bestWords) {
+    add('<div class="rc-kicker">Best-day words</div><div class="rc-title">Words that show up on your best days</div><div class="rc-pills">' + R.bestWords.map(x => '<div class="rc-pill">' + esc(x.w) + ' <b>' + x.n + '×</b></div>').join('') + '</div>' +
+      '<div class="rc-sub">Words that appear in your notes more on better-scoring days than on tougher ones.</div>', { dur: 6500 });
+  }
+
+  // looking ahead: the next trophy, and a mission for next time
+  if (R.nextTrophy) {
+    const NT = R.nextTrophy, left = NT.n - NT.cur;
+    add('<div class="rc-kicker">Next up</div><div class="rc-big">' + cnt(left) + '</div><div class="rc-title">more day' + (left === 1 ? '' : 's') + ' to earn “' + esc(NT.title) + '”</div><div class="rc-bar"><i style="--w:' + Math.min(100, Math.round(NT.cur / NT.n * 100)) + '%"></i></div>' +
+      '<div class="rc-sub">' + (NT.cur ? 'Your check-in streak is at ' + NT.cur + ' day' + (NT.cur === 1 ? '' : 's') + ' right now.' : 'Finish a full check-in to start a new streak.') + '</div>');
+  }
+  {
+    const tgt = Math.min(95, avgP + 5), rows = [lrow('1', 'Win-rate goal', 'this ' + word + ': ' + avgP + '%', tgt + '%')], sp = R.rates.length >= 4 ? R.rates[R.rates.length - 1] : null;
+    if (sp && sp.rate < R.rates[0].rate) rows.push(lrow(String(rows.length + 1), 'Spotlight: ' + habitBase(sp.q), 'now ' + pct(sp.rate) + '%', Math.min(100, pct(sp.rate) + 15) + '%'));
+    rows.push(lrow(String(rows.length + 1), 'Full check-ins', 'this ' + word + ': ' + R.done.length, (R.done.length + 1) + '+'));
+    if (R.endStreaks[0]) rows.push(lrow(String(rows.length + 1), 'Keep alive: ' + habitBase(R.endStreaks[0].q), 'streak so far', R.endStreaks[0].n + 'd+'));
+    add('<div class="rc-kicker">Looking ahead</div><div class="rc-title">Your next mission</div><div class="rc-list">' + rows.join('') + '</div><div class="rc-sub">Small steps beat big promises.</div>', { dur: 7000 });
+  }
 
   // awards
   const aw = [];
@@ -2200,15 +2408,26 @@ function buildSlides(R) {
   else if (R.vsUp[0]) aw.push(['🚀', 'Rising star', habitName(R.vsUp[0].q)]);
   if (R.topRuns[0]) aw.push(['🧱', 'Iron habit', habitName(R.topRuns[0].q) + ' · ' + R.topRuns[0].n + ' days']);
   if (R.keystone[0]) aw.push(['🔑', 'Keystone', habitName(R.keystone[0].q)]);
+  if (R.pairs) aw.push(['👯', 'Dynamic duo', habitBase(R.pairs.duo.A) + ' + ' + habitBase(R.pairs.duo.B)]);
   if (R.mDrv[0]) aw.push(['😊', 'Mood booster', habitName(R.mDrv[0].q)]);
   if (RS.m.n >= 3 && RS.m.avg >= 4) aw.push(['🌤️', 'Sunny side', 'Mood averaged ' + fmt1(RS.m.avg)]);
   if (R.bounce.list[0] && R.bounce.list[0].rate >= .6) aw.push(['🔁', 'Comeback kid', habitName(R.bounce.list[0].q)]);
   if (R.times.hrs.length >= 3) { const a = mean(R.times.hrs); aw.push(a < 12 ? ['🐦', 'Early bird', 'Usually done by ' + fmtHour(a)] : a >= 21 ? ['🦉', 'Night owl', 'Usually done by ' + fmtHour(a)] : ['⏰', 'Steady timer', 'Usually done by ' + fmtHour(a)]); }
   if (aw.length >= 3) add('<div class="rc-kicker">And the awards go to…</div><div class="rc-awards">' + aw.slice(0, 5).map(a => '<div class="rc-aw"><span class="em">' + a[0] + '</span><div><small>' + a[1] + '</small><b>' + esc(a[2]) + '</b></div></div>').join('') + '</div>', { dur: 7500 });
 
-  // persona
+  // persona, the movie version, and one sentence
   const P = personaOf(R);
   add('<div class="rc-kicker">Your ' + word + ' vibe</div><div class="rc-hero sm">' + esc(P[0]) + '</div><div class="rc-sub wide">' + esc(P[1]) + '</div>');
+  const MV = MOVIES[P[0]];
+  if (MV) add('<div class="rc-kicker">Your ' + word + ', the movie</div><div class="rc-hero sm">' + esc(MV[0]) + '</div><div class="rc-sub wide">' + esc(MV[1]) + '</div><div class="rc-chip">★ ' + (R.avg * 5).toFixed(1) + ' / 5 from the critics</div><div class="rc-sub">Critic score = your habit win rate, out of five stars.</div>');
+  {
+    const top1 = R.rates[0], intro = v === 'week' ? 'the week of ' + fmtDate(R.r.start) : title;
+    let sentence = 'In ' + intro + ', you checked in on ' + R.data.length + ' of ' + R.keys.length + ' days and won ' + avgP + '% of your habits';
+    if (top1) sentence += ', led by “' + habitBase(top1.q) + '”'; sentence += '.';
+    if (RS.m.n >= 3) sentence += ' Your mood averaged ' + fmt1(RS.m.avg) + '.';
+    if (R.run >= 2) sentence += ' Your longest check-in streak ran ' + R.run + ' days.';
+    add('<div class="rc-kicker">The short version</div><div class="rc-title">In one sentence</div><div class="rc-sub wide">' + esc(sentence) + '</div>');
+  }
 
   // summary
   const top = R.rates[0];
@@ -2458,7 +2677,7 @@ function listB(el) {
     let y = y0;
     items.forEach(it => {
       fillRR(g, SW / 2 - RW / 2, y, RW, it.h, 38, 'rgba(255,255,255,.15)');
-      g.save(); setFont(g, 40, 900); g.fillStyle = '#fff'; g.globalAlpha = .8; g.textAlign = 'left'; g.fillText(it.rk, SW / 2 - RW / 2 + pd, y + it.h / 2 + 14); g.restore();
+      g.save(); setFont(g, 40, 900); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'left'; g.fillText(it.rk, SW / 2 - RW / 2 + pd, y + it.h / 2 + 14); g.restore();
       const top = y + (it.h - it.inner) / 2, nx = SW / 2 - RW / 2 + pd + 62; it.nt.draw(g, top, nx, 'left');
       if (it.sm) { g.save(); setFont(g, 30, 600); g.fillStyle = '#fff'; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(it.sm, nx, top + it.nt.h + 30, RW - 62 - pd * 2 - 120); g.restore(); }
       g.save(); setFont(g, 46, 900); g.fillStyle = '#fff'; g.textAlign = 'right'; g.fillText(it.val, SW / 2 + RW / 2 - pd, y + it.h / 2 + 16); g.restore();
@@ -3040,5 +3259,5 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 window.__done = { go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
-  backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys, endStreak } };
+  backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys, endStreak, habitPairs, runsAround, biggestSwings } };
 })();

@@ -507,7 +507,7 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .rc-habit::after{content:"";display:block;height:6px;width:72px;border-radius:9px;background:var(--c);margin:12px auto 2px;box-shadow:0 0 0 3px rgba(255,255,255,.35)}
 .rc-list{display:flex;flex-direction:column;gap:8px;width:min(310px,100%);margin-top:12px}
 .rc-row{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.15);border-radius:14px;padding:11px 14px;text-align:left}
-.rc-row .rk{font-weight:900;opacity:.7;width:14px}
+.rc-row .rk{font-weight:900;opacity:.7;width:18px;text-align:center;flex:none}
 .rc-row .nm{flex:1;min-width:0;font-size:15px;font-weight:700;line-height:1.2}
 .rc-row b{font-weight:900;font-variant-numeric:tabular-nums}
 .rc-card{display:flex;flex-direction:column;align-items:center;gap:3px;background:rgba(255,255,255,.16);border-radius:18px;padding:13px 20px;margin-top:10px;max-width:320px}

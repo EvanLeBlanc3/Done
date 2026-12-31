@@ -1,4 +1,4 @@
-# Done (v2.1)
+# Done (v2.2)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -17,7 +17,8 @@ Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
 ## What's new
-- v2.1: Much richer recaps. Trend lines, "vs last period" comparisons, consistency, most-won habits, area-of-life movers, personal bests, streaks carried out, best week/quarter, perfect-day and show-up weekdays, time-of-day, mood and energy trends, slip-ups, skips and writing stats. Every new slide can be saved as a picture.
+- v2.2: Weekly, monthly and yearly recaps get ~20 new fun slides: typical day, mood weather report, the tally, clean slate, daily verdicts, habit chemistry (dynamic duo / odd couple), habit identity, report card, hot hand, biggest swings, month swing and seasons, Monday vs Friday, ghosted questions, best-day words, next trophy, next mission, "your week as a movie" and a one-sentence summary. Every slide can be saved as a picture.
+- v2.1: Trend lines, vs-last-period comparisons, consistency, personal bests and more recap slides.
 - v2.0: Mood and energy ratings, speed tools, backup reminder, memories, notes search.
 - v1.9: Back to today button on Trends. App lock removed.
 - v1.7: Skip answer; save any recap slide as a picture.
