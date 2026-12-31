@@ -812,10 +812,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.0</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.1</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.0', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.1', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
@@ -1110,6 +1110,7 @@ function buildRecap(view, anchor) {
   const pr = periodRange(view, shiftAnchor(view, r.start, -1)), pd = rangeKeys(pr.start, pr.end).filter(k => k <= today && dayInfo(k).any);
   R.prevAvg = pd.length >= 2 ? mean(pd.map(k => dayInfo(k).score)) : null;
   const minA = view === 'week' ? 2 : view === 'month' ? 3 : 7;
+  R.minA = minA;
   R.rates = habitRates(keys).filter(o => o.a >= minA).sort((a, b) => b.rate - a.rate || b.a - a.a);
   let run = 0, best = 0, end = null;
   keys.forEach(k => { if (infos[k].complete) { run++; if (run > best) { best = run; end = k; } } else run = 0; });
@@ -1156,6 +1157,27 @@ function rcBars(vals, labels, hi) {
   const have = vals.filter(x => x != null), mn = Math.min(...have), rg = Math.max(...have) - mn;
   return '<div class="rc-bars">' + vals.map((x, i) => '<div class="b' + (i === hi ? ' hi' : '') + '"><i style="--h:' + (x == null ? 4 : rg < .02 ? 50 : 18 + (x - mn) / rg * 82) + 'px;--d:' + i + '"></i><span>' + labels[i] + '</span></div>').join('') + '</div>';
 }
+/* A line chart for the recap. series = [{ name, color, vals:[number|null] }]; scale 'pct' (0–100) or 'five' (1–5).
+   The numbers ride along in data- attributes so the "save as picture" button can redraw the same chart. */
+function rcLine(series, labels, scale) {
+  const W = 340, H = 170, pl = 30, pr = 8, pt = 10, pb = 24, n = Math.max(1, ...series.map(s => s.vals.length)), lo = scale === 'five' ? 1 : 0, hi = scale === 'five' ? 5 : 1;
+  const x = i => pl + (n === 1 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1)), y = v => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+  let g = ''; (scale === 'five' ? [1, 3, 5] : [0, .5, 1]).forEach(v => { g += '<line class="g" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="' + (pl - 6) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + (scale === 'five' ? v : pct(v)) + '</text>'; });
+  let body = '';
+  series.forEach(s => {
+    let seg = [];
+    const fl = () => {
+      if (seg.length > 1) { let d = 'M' + x(seg[0]).toFixed(1) + ' ' + y(s.vals[seg[0]]).toFixed(1); for (let j = 1; j < seg.length; j++) { const a = seg[j - 1], b = seg[j], mx = (x(a) + x(b)) / 2; d += ' C' + mx.toFixed(1) + ' ' + y(s.vals[a]).toFixed(1) + ' ' + mx.toFixed(1) + ' ' + y(s.vals[b]).toFixed(1) + ' ' + x(b).toFixed(1) + ' ' + y(s.vals[b]).toFixed(1); } body += '<path class="ln" pathLength="1" style="stroke:' + s.color + '" d="' + d + '"/>'; }
+      seg = [];
+    };
+    s.vals.forEach((v, i) => { if (v == null) fl(); else seg.push(i); }); fl();
+    if (!s.noDots && n <= 31) s.vals.forEach((v, i) => { if (v != null) body += '<circle class="dt" cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="' + (n > 12 ? 2.3 : 3.6) + '" fill="' + s.color + '"/>'; });
+  });
+  let lb = ''; labels.forEach((t, i) => { if (t) lb += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + t + '</text>'; });
+  const leg = series.length > 1 ? '<div class="rc-leg">' + series.map(s => '<span><i style="background:' + s.color + '"></i>' + esc(s.name) + '</span>').join('') + '</div>' : '';
+  const attr = (k, v) => ' data-' + k + '="' + esc(JSON.stringify(v)) + '"';
+  return '<div class="rc-line" data-sc="' + scale + '"' + attr('s', series.map(s => s.vals)) + attr('l', labels) + attr('n', series.map(s => s.name)) + attr('c', series.map(s => s.color)) + '><svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' + g + body + lb + '</svg>' + leg + '</div>';
+}
 
 /* ---------- recap player ---------- */
 const rc = { slides: [], i: 0, el: 0, dur: 0, paused: false, raf: 0, last: 0, f: 0, R: null, down: 0, open: false, counters: [] };
@@ -1167,7 +1189,7 @@ function openRecap(view, anchor) {
   state.recapSeen[R.id] = 1; save();
   const root = $('#recap');
   root.innerHTML = '<div class="rc-bg"></div><div class="rc-bg"></div><i class="rc-blob a"></i><i class="rc-blob b"></i><i class="rc-blob c"></i>' +
-    '<div class="rc-prog">' + rc.slides.map(() => '<i><b></b></i>').join('') + '</div>' +
+    '<div class="rc-prog' + (rc.slides.length > 28 ? ' many' : '') + '">' + rc.slides.map(() => '<i><b></b></i>').join('') + '</div>' +
     '<button type="button" class="rc-share" data-act="rcShare" aria-label="Save this slide as a photo"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 016.5 6h1.2l1.1-1.6A1.5 1.5 0 0110 3.8h4a1.5 1.5 0 011.2.6L16.3 6h1.2A2.5 2.5 0 0120 8.5v8a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></button>' +
     '<button type="button" class="rc-x" data-act="rcClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
     '<div class="rc-stage"></div><div class="rc-zone l"></div><div class="rc-zone r"></div>';
@@ -1459,6 +1481,24 @@ function moodBuckets(R) {
   return { vals, ev, labels, names, hi };
 }
 
+/* ---------- extra recap analytics ---------- */
+const arrowOf = d => d > 0 ? '▲' : d < 0 ? '▼' : '•';
+const noteWords = s => (String(s).trim().match(/\S+/g) || []).length;
+// how many days in a row (counting back from `endK`) you were winning a habit; skipped days don't break it
+function endStreak(q, endK) {
+  const first = firstDataKey(), today = todayKey(); if (!first) return 0;
+  let d = endK > today ? today : endK, n = 0;
+  const val = k => { const rec = state.days[k]; return rec && applies(q, k) ? rec.a[q.id] : undefined; };
+  if (d === today && !isAns(val(d))) d = addDays(d, -1);
+  for (; d >= first; d = addDays(d, -1)) { const v = val(d); if (v === 2) continue; if ((v === 1 || v === 0) && v === q.good) n++; else break; }
+  return n;
+}
+function allTimeAvg() {
+  const sc = []; Object.keys(state.days).forEach(k => { const i = dayInfo(k); if (i.any) sc.push(i.score); });
+  return sc.length >= 14 ? mean(sc) : null;
+}
+function rolling7(vals) { return vals.map((v, i) => { const w = vals.slice(Math.max(0, i - 6), i + 1).filter(z => z != null); return v == null || w.length < 3 ? null : mean(w); }); }
+
 /* ============================================================
    TRENDS — deep-dive cards
    ============================================================ */
@@ -1485,10 +1525,7 @@ function lineChart(pts, labels, withAvg) {
     paths += '<path class="ln" d="' + c.d + '"/>';
     areas += '<path d="' + c.d + ' L' + x(c.b) + ' ' + (H - pb) + ' L' + x(c.a) + ' ' + (H - pb) + 'Z" fill="url(#ga)"/>';
   });
-  if (withAvg) {
-    const av = pts.map((v, i) => { const w = pts.slice(Math.max(0, i - 6), i + 1).filter(z => z != null); return v == null || w.length < 3 ? null : mean(w); });
-    curves(av).forEach(c => { avgP += '<path class="ln2" d="' + c.d + '"/>'; });
-  }
+  if (withAvg) curves(rolling7(pts)).forEach(c => { avgP += '<path class="ln2" d="' + c.d + '"/>'; });
   pts.forEach((v, i) => { if (v != null && n <= 31) dots += '<circle class="dot" cx="' + x(i) + '" cy="' + y(v) + '" r="' + (n > 12 ? 2.4 : 4) + '"/>'; });
   let lb = ''; labels.forEach((t, i) => { if (t) lb += '<text x="' + x(i) + '" y="' + (H - 5) + '" text-anchor="middle">' + t + '</text>'; });
   return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Score trend"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>' + g + areas + paths + avgP + dots + lb + '</svg>';
@@ -1745,12 +1782,80 @@ function extendRecap(R) {
   if (v === 'year') for (let i = 1; i < 12; i++) if (R.mon[i] != null && R.mon[i - 1] != null) { const d = R.mon[i] - R.mon[i - 1]; if (!R.leap || d > R.leap.d) R.leap = { i, d }; }
   // mood & energy
   R.rs = ratingStats(k);
-  const pr = periodRange(v, shiftAnchor(v, R.r.start, -1)); R.rsPrev = ratingStats(rangeKeys(pr.start, pr.end).filter(x => x <= today));
+  const pr = periodRange(v, shiftAnchor(v, R.r.start, -1)), pk = rangeKeys(pr.start, pr.end).filter(x => x <= today);
+  R.rsPrev = ratingStats(pk);
   R.ratedDays = k.filter(x => rated(x, 'mood') != null || rated(x, 'energy') != null).length;
   const minD = v === 'month' ? 3 : 5;
   R.mDrv = v === 'week' ? [] : moodDrivers(k, 'mood', minD).filter(o => o.d >= .3).slice(0, 3);
   R.eDrv = v === 'week' ? [] : moodDrivers(k, 'energy', minD).filter(o => o.d >= .3).slice(0, 3);
   R.mb = moodBuckets(R);
+  R.mvs = moodVsScore(k);
+  let gr = 0, bg = 0; k.forEach(x => { const m = rated(x, 'mood'); if (m != null && m >= 4) { gr++; bg = Math.max(bg, gr); } else gr = 0; }); R.goodRun = bg;
+  // ---- trend lines
+  const dayLbl = x => { const d = parseKey(x); return v === 'week' ? WEEKDAYS[d.getDay()].charAt(0) : (d.getDate() === 1 || d.getDate() % 7 === 0 ? String(d.getDate()) : ''); };
+  if (v === 'year') {
+    R.scoreS = { vals: R.mon.slice(), labels: MONTHS.map(m => m.charAt(0)) };
+    const byM = Array.from({ length: 12 }, () => ({ m: [], e: [] })); k.forEach(x => { const mo = parseKey(x).getMonth(), m = rated(x, 'mood'), e = rated(x, 'energy'); if (m != null) byM[mo].m.push(m); if (e != null) byM[mo].e.push(e); });
+    R.moodS = { m: byM.map(o => o.m.length ? mean(o.m) : null), e: byM.map(o => o.e.length ? mean(o.e) : null), labels: MONTHS.map(m => m.charAt(0)) };
+  } else {
+    R.scoreS = { vals: k.map(x => R.infos[x].any ? R.infos[x].score : null), labels: k.map(dayLbl) };
+    R.moodS = { m: k.map(x => rated(x, 'mood')), e: k.map(x => rated(x, 'energy')), labels: k.map(dayLbl) };
+  }
+  R.avg7 = v === 'month' && R.scoreS.vals.filter(x => x != null).length >= 10 ? rolling7(R.scoreS.vals) : null;
+  // ---- the period before this one, and your all-time average
+  const pInf = {}; pk.forEach(x => pInf[x] = dayInfo(x));
+  const pData = pk.filter(x => pInf[x].any);
+  R.prev = pData.length >= 2 ? { label: periodTitle(v, pr), done: pk.filter(x => pInf[x].complete).length, perfect: pk.filter(x => pInf[x].perfect).length, answers: pData.reduce((s, x) => s + pInf[x].answered, 0), avg: mean(pData.map(x => pInf[x].score)), days: pData.length, rates: habitRates(pk), cats: catRates(pk) } : null;
+  R.allAvg = allTimeAvg();
+  R.cmp = [];
+  if (R.prev) {
+    const P = R.prev, mk = (name, cur, prv, fmt, dfmt) => { const d = cur - prv; dfmt = dfmt || fmt; return { name, cur: fmt(cur), was: fmt(prv), d, delta: d === 0 ? 'no change' : (d > 0 ? '+' : '−') + dfmt(Math.abs(d)) }; };
+    const num = n => n.toLocaleString(), p1 = n => (n / 10).toFixed(1);
+    R.cmp.push(mk('Full check-ins', R.done.length, P.done, String));
+    R.cmp.push(mk('Habit win rate', pct(R.avg), pct(P.avg), n => n + '%', n => n + ' pts'));
+    R.cmp.push(mk('Perfect days', R.perfect, P.perfect, String));
+    R.cmp.push(mk('Days checked in', R.data.length, P.days, String));
+    R.cmp.push(mk('Answers logged', R.answers, P.answers, num));
+    if (R.rs.m.n >= 2 && R.rsPrev.m.n >= 2) R.cmp.push(mk('Average mood', Math.round(R.rs.m.avg * 10), Math.round(R.rsPrev.m.avg * 10), p1));
+    if (R.rs.e.n >= 2 && R.rsPrev.e.n >= 2) R.cmp.push(mk('Average energy', Math.round(R.rs.e.avg * 10), Math.round(R.rsPrev.e.avg * 10), p1));
+  }
+  R.vsUp = []; R.vsDown = []; R.catDelta = [];
+  if (R.prev) {
+    const pm = {}; R.prev.rates.forEach(o => pm[o.q.id] = o);
+    const mv = R.rates.filter(o => pm[o.q.id] && pm[o.q.id].a >= R.minA).map(o => ({ q: o.q, from: pm[o.q.id].rate, to: o.rate, d: o.rate - pm[o.q.id].rate }));
+    R.vsUp = mv.filter(m => m.d >= .1).sort((a, b) => b.d - a.d).slice(0, 3); R.vsDown = mv.filter(m => m.d <= -.1).sort((a, b) => a.d - b.d).slice(0, 3);
+    const pc = {}; R.prev.cats.forEach(o => pc[o.c.id] = o);
+    R.catDelta = R.cats.filter(o => pc[o.c.id]).map(o => ({ c: o.c, to: o.rate, from: pc[o.c.id].rate, d: o.rate - pc[o.c.id].rate })).sort((a, b) => b.d - a.d);
+  }
+  // ---- counts, slip-ups and skips
+  const hr = habitRates(k);
+  R.winCounts = hr.filter(o => o.w >= 3).sort((a, b) => b.w - a.w || b.rate - a.rate).slice(0, 5);
+  R.missCounts = hr.map(o => ({ q: o.q, m: o.a - o.w, a: o.a })).filter(o => o.m >= 2).sort((a, b) => b.m - a.m || b.a - a.a).slice(0, 4);
+  const sk = {}; k.forEach(x => { const inf = R.infos[x]; inf.qs.forEach(q => { if (inf.a[q.id] === 2) sk[q.id] = (sk[q.id] || 0) + 1; }); });
+  R.skipTop = Object.keys(sk).map(id => ({ q: state.questions.find(y => y.id === id), n: sk[id] })).filter(o => o.q).sort((a, b) => b.n - a.n);
+  // ---- when you win: weekdays, show-up, time of day
+  const perf = Array(7).fill(0), av = Array(7).fill(0), dd = Array(7).fill(0);
+  k.forEach(x => { const d = parseKey(x).getDay(); av[d]++; if (R.infos[x].any) dd[d]++; if (R.infos[x].perfect) perf[d]++; });
+  R.perfDow = R.dowOrder.map(d => perf[d]);
+  R.showUp = R.dowOrder.map(d => av[d] >= 2 ? dd[d] / av[d] : null);
+  const pts = dayParts(k); R.parts = pts.every(p => p.a >= 10) ? pts : null;
+  // ---- week-by-week (month) or quarter-by-quarter (year)
+  R.chunks = null;
+  if (v === 'month') {
+    const m = new Map(); k.forEach(x => { if (!R.infos[x].any) return; const w0 = periodRange('week', x).start; if (!m.has(w0)) m.set(w0, []); m.get(w0).push(R.infos[x].score); });
+    const arr = Array.from(m.entries()).filter(e => e[1].length >= 3).sort((a, b) => a[0] < b[0] ? -1 : 1);
+    if (arr.length >= 3) R.chunks = { kind: 'week', vals: arr.map(e => mean(e[1])), labels: arr.map(e => fmtDate(e[0])), names: arr.map(e => 'Week of ' + fmtDate(e[0])) };
+  } else if (v === 'year') {
+    const qs = [[], [], [], []]; R.data.forEach(x => qs[Math.floor(parseKey(x).getMonth() / 3)].push(R.infos[x].score));
+    const idx = [0, 1, 2, 3].filter(i => qs[i].length >= 10), QN = ['Q1 · Jan–Mar', 'Q2 · Apr–Jun', 'Q3 · Jul–Sep', 'Q4 · Oct–Dec'];
+    if (idx.length >= 3) R.chunks = { kind: 'quarter', vals: idx.map(i => mean(qs[i])), labels: idx.map(i => 'Q' + (i + 1)), names: idx.map(i => QN[i]) };
+  }
+  if (R.chunks) { let hi = 0, lo = 0; R.chunks.vals.forEach((x, i) => { if (x > R.chunks.vals[hi]) hi = i; if (x < R.chunks.vals[lo]) lo = i; }); R.chunks.hi = hi; R.chunks.lo = lo; }
+  // ---- records, streaks you carried out, and writing
+  R.maxWinDay = R.data.reduce((b, x) => !b || R.infos[x].wins > R.infos[b].wins ? x : b, null);
+  R.endStreaks = state.questions.filter(isActive).map(q => ({ q, n: endStreak(q, R.r.end) })).filter(o => o.n >= 3).sort((a, b) => b.n - a.n).slice(0, 4);
+  const wn = k.filter(x => hasNote(x)).map(x => ({ k: x, w: noteWords(state.days[x].note) }));
+  R.writing = wn.length >= 3 ? { notes: wn.length, words: wn.reduce((s, o) => s + o.w, 0), longest: wn.reduce((b, o) => !b || o.w > b.w ? o : b, null) } : null;
   return R;
 }
 
@@ -1759,9 +1864,13 @@ function buildSlides(R) {
   const prevWord = v === 'week' ? 'last week' : v === 'month' ? 'last month' : 'last year';
   let bgi = 0;
   const add = (html, o) => S.push(Object.assign({ html, dur: 6000, bg: rcBg(bgi++) }, o || {}));
-  const avgP = pct(R.avg), C = 326.7, T = R.tally;
+  const avgP = pct(R.avg), C = 326.7, T = R.tally, RS = R.rs, PS = R.rsPrev;
   const up = R.movers[0] && R.movers[0].d >= .1 ? R.movers[0] : null;
   const lastM = R.movers[R.movers.length - 1], dn = lastM && lastM.d <= -.1 && lastM !== up ? lastM : null;
+  const lrow = (rk, name, small, val, cls) => '<div class="rc-row"><span class="rk' + (cls ? ' ' + cls : '') + '">' + rk + '</span><span class="nm">' + esc(name) + (small ? '<small>' + esc(small) + '</small>' : '') + '</span><b>' + esc(val) + '</b></div>';
+  const tile = (n, l) => '<div><b>' + cnt(n) + '</b><small>' + l + '</small></div>';
+  const tileT = (t, l) => '<div><b>' + esc(t) + '</b><small>' + l + '</small></div>';
+  const goodMood = RS.m.n ? (RS.m.dist[3] + RS.m.dist[4]) / RS.m.n : 0;
 
   // intro
   S.push({ dur: 4800, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
@@ -1777,25 +1886,64 @@ function buildSlides(R) {
   add('<div class="rc-kicker">Showing up</div><div class="rc-big">' + cnt(R.done.length) + '</div><div class="rc-title">full check-in' + (R.done.length === 1 ? '' : 's') + '</div>' + viz +
     '<div class="rc-sub">out of ' + R.keys.length + ' days · ' + R.answers.toLocaleString() + ' answers logged</div>');
 
-  // win rate
-  let chip = '';
-  if (R.prevAvg != null) { const d = avgP - pct(R.prevAvg); chip = '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts vs ' + prevWord : d < 0 ? '▼ ' + d + ' pts vs ' + prevWord : 'Same as ' + prevWord) + '</div>'; }
-  add('<div class="rc-kicker">Habit win rate</div><div class="rc-ringwrap"><svg class="rc-ring" viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="p" cx="60" cy="60" r="52" style="--off:' + (C * (1 - R.avg)).toFixed(1) + '"/></svg><div class="rc-ringtxt">' + cnt(avgP, '%') + '</div></div>' +
-    '<div class="rc-title">of your habits won</div>' + chip + '<div class="rc-sub">' + (R.perfect ? R.perfect + ' perfect day' + (R.perfect === 1 ? '' : 's') + ' with every habit won' : 'Every day is a fresh shot at a perfect one') + '</div>');
+  // consistency
+  if (R.data.length >= 3) {
+    const avgAns = Math.round(R.answers / Math.max(1, R.data.length));
+    add('<div class="rc-kicker">Consistency</div><div class="rc-title">How reliably you showed up</div><div class="rc-tiles">' +
+      tileT(pct(R.data.length / Math.max(1, R.keys.length)) + '%', 'of days you checked in') + tileT(String(avgAns), 'answers per day') +
+      (R.times.total ? tileT(pct(R.times.same / R.times.total) + '%', 'finished the same day') : tileT(String(R.perfect), 'perfect days')) + tileT(String(R.gap ? R.gap.n : 0), R.gap && R.gap.n === 1 ? 'day: longest break' : 'days: longest break') + '</div>' +
+      '<div class="rc-sub">' + R.data.length + ' of ' + R.keys.length + ' days had a check-in.</div>');
+  }
 
-  // mood & energy
-  const RS = R.rs, PS = R.rsPrev;
+  // win rate (vs last period, and vs your all-time average)
+  let chips = '';
+  if (R.prevAvg != null) { const d = avgP - pct(R.prevAvg); chips += '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts vs ' + prevWord : d < 0 ? '▼ ' + d + ' pts vs ' + prevWord : 'Same as ' + prevWord) + '</div>'; }
+  if (R.allAvg != null) { const d = avgP - pct(R.allAvg); chips += '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts' : d < 0 ? '▼ ' + d + ' pts' : 'Right on') + ' vs your all-time ' + pct(R.allAvg) + '%</div>'; }
+  add('<div class="rc-kicker">Habit win rate</div><div class="rc-ringwrap"><svg class="rc-ring" viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="p" cx="60" cy="60" r="52" style="--off:' + (C * (1 - R.avg)).toFixed(1) + '"/></svg><div class="rc-ringtxt">' + cnt(avgP, '%') + '</div></div>' +
+    '<div class="rc-title">of your habits won</div>' + chips + '<div class="rc-sub">' + (R.perfect ? R.perfect + ' perfect day' + (R.perfect === 1 ? '' : 's') + ' with every habit won' : 'Every day is a fresh shot at a perfect one') + '</div>');
+
+  // compared with the last period
+  if (R.cmp.length >= 4) {
+    add('<div class="rc-kicker">The trend</div><div class="rc-title">vs ' + esc(R.prev.label) + '</div><div class="rc-list">' +
+      R.cmp.map(o => lrow(arrowOf(o.d), o.name, 'was ' + o.was + ' · ' + o.delta, o.cur, o.d > 0 ? 'up2' : o.d < 0 ? 'dn2' : '')).join('') + '</div>', { dur: 7000 });
+  }
+
+  // score line
+  if (R.scoreS.vals.filter(x => x != null).length >= 3) {
+    const series = [{ name: 'Score', color: '#ffffff', vals: R.scoreS.vals }];
+    if (R.avg7) series.push({ name: '7-day average', color: '#ffd36b', vals: R.avg7, noDots: true });
+    const hg = Math.round(R.halfGain * 100);
+    add('<div class="rc-kicker">Trend line</div><div class="rc-title">Your score, ' + (v === 'year' ? 'month by month' : 'day by day') + '</div>' + rcLine(series, R.scoreS.labels, 'pct') +
+      (v !== 'week' && Math.abs(hg) >= 3 ? '<div class="rc-chip">' + (hg > 0 ? '▲ +' + hg : '▼ ' + hg) + ' pts, second half vs first half</div>' : '') +
+      '<div class="rc-sub">Share of your habits won each ' + (v === 'year' ? 'month' : 'day') + '.</div>', { dur: 7000 });
+  }
+
+  // mood & energy: averages, then the line, the spread, and mood vs score
   if (RS.m.n >= 2 || RS.e.n >= 2) {
     const useM = RS.m.n >= 2, main = useM ? RS.m : RS.e, kind = useM ? 'mood' : 'energy', pm = useM ? PS.m : PS.e;
-    let chips = '';
-    if (useM && RS.e.n >= 2) chips += '<div class="rc-chip">Energy averaged ' + fmt1(RS.e.avg) + '</div>';
-    if (pm.n >= 2) { const d = Math.round((main.avg - pm.avg) * 10) / 10; chips += '<div class="rc-chip">' + (Math.abs(d) < .05 ? 'Same as ' + prevWord : d > 0 ? '▲ +' + d.toFixed(1) + ' vs ' + prevWord : '▼ ' + d.toFixed(1) + ' vs ' + prevWord) + '</div>'; }
-    add('<div class="rc-kicker">' + (useM ? (RS.e.n >= 2 ? 'Mood & energy' : 'Mood') : 'Energy') + '</div><div class="rc-big">' + fmt1(main.avg) + '</div><div class="rc-title">average ' + kind + ' · ' + wordFor(kind, main.avg).toLowerCase() + '</div>' + chips +
+    let mchips = '';
+    if (useM && RS.e.n >= 2) mchips += '<div class="rc-chip">Energy averaged ' + fmt1(RS.e.avg) + '</div>';
+    if (pm.n >= 2) { const d = Math.round((main.avg - pm.avg) * 10) / 10; mchips += '<div class="rc-chip">' + (Math.abs(d) < .05 ? 'Same as ' + prevWord : d > 0 ? '▲ +' + d.toFixed(1) + ' vs ' + prevWord : '▼ ' + d.toFixed(1) + ' vs ' + prevWord) + '</div>'; }
+    add('<div class="rc-kicker">' + (useM ? (RS.e.n >= 2 ? 'Mood & energy' : 'Mood') : 'Energy') + '</div><div class="rc-big">' + fmt1(main.avg) + '</div><div class="rc-title">average ' + kind + ' · ' + wordFor(kind, main.avg).toLowerCase() + '</div>' + mchips +
       '<div class="rc-sub">You rated ' + R.ratedDays + ' of ' + R.keys.length + ' days.</div>');
+  }
+  if (R.moodS.m.filter(x => x != null).length >= 4) {
+    const series = [{ name: 'Mood', color: '#ffffff', vals: R.moodS.m }];
+    if (R.moodS.e.filter(x => x != null).length >= 3) series.push({ name: 'Energy', color: '#ffd36b', vals: R.moodS.e });
+    add('<div class="rc-kicker">Trend line</div><div class="rc-title">' + (series.length > 1 ? 'Mood & energy over time' : 'Your mood over time') + '</div>' + rcLine(series, R.moodS.labels, 'five') +
+      '<div class="rc-sub">Rated 1 to 5. Gaps are days you didn’t rate.</div>', { dur: 7000 });
+  }
+  if (RS.m.n >= 4) {
+    const dist = RS.m.dist, mxI = dist.indexOf(Math.max(...dist));
+    add('<div class="rc-kicker">How your days felt</div><div class="rc-hero sm">' + pct(goodMood) + '%</div><div class="rc-title">were Good or Great</div>' + rcBars(dist, MOOD_WORDS, mxI) +
+      (R.goodRun >= 3 ? '<div class="rc-chip">Longest run of good days: ' + R.goodRun + '</div>' : '') + '<div class="rc-sub">Most common mood: ' + MOOD_WORDS[mxI] + ' (' + dist[mxI] + ' day' + (dist[mxI] === 1 ? '' : 's') + ').</div>');
+  }
+  if (R.mvs && Math.abs(R.mvs.hi - R.mvs.lo) >= .2) {
+    add('<div class="rc-kicker">Score vs mood</div><div class="rc-title">' + (R.mvs.hi > R.mvs.lo ? 'Better days feel better' : 'Mood and score don’t line up') + '</div><div class="rc-fromto"><span>' + fmt1(R.mvs.lo) + '</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + fmt1(R.mvs.hi) + '</b></div>' +
+      '<div class="rc-sub">Average mood on your tougher-scoring days vs. your better-scoring ones (' + R.mvs.n + ' rated days).</div>');
   }
 
   // by the numbers
-  const tile = (n, l) => '<div><b>' + cnt(n) + '</b><small>' + l + '</small></div>';
   add('<div class="rc-kicker">By the numbers</div><div class="rc-title">Every answer, tallied</div><div class="rc-tiles">' + tile(T.wins, 'wins') + tile(T.miss, 'misses') + tile(T.yes, 'Yes answers') + tile(T.no, 'No answers') + '</div>' +
     '<div class="rc-sub">A win is the answer you were going for: Yes for habits to build, No for ones to avoid.' + (T.skip ? ' ' + T.skip.toLocaleString() + ' skipped.' : '') + (T.blank ? ' ' + T.blank.toLocaleString() + ' left blank.' : '') + '</div>');
 
@@ -1829,11 +1977,21 @@ function buildSlides(R) {
       (rest.length ? '<div class="rc-list">' + rest.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 2) + '</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>' + pct(o.rate) + '%</b></div>').join('') + '</div>' : '') });
   }
 
-  // categories
+  // most-won habits by count
+  if (R.winCounts.length >= 3) {
+    add('<div class="rc-kicker">By the counts</div><div class="rc-title">Your most-won habits</div><div class="rc-list">' +
+      R.winCounts.map((o, i) => lrow(String(i + 1), habitName(o.q), 'won on ' + o.w + ' of ' + o.a + ' days answered', o.w + '×')).join('') + '</div><div class="rc-sub">The habits you won on the most days.</div>', { dur: 6500 });
+  }
+
+  // categories, and how they moved
   if (R.cats.length >= 2) {
     const best = R.cats[0], worst = R.cats[R.cats.length - 1];
     add('<div class="rc-kicker">By area of life</div><div class="rc-title">Where you shine</div><div class="rc-cats">' + R.cats.map(o => '<div class="rc-cat"><span class="em">' + o.c.emoji + '</span><span class="nm">' + esc(o.c.name) + '</span><b>' + pct(o.rate) + '%</b><span class="trk"><i style="--w:' + pct(o.rate) + '%"></i></span></div>').join('') + '</div>' +
       '<div class="rc-sub">Strongest: <b>' + esc(best.c.name) + '</b> · Room to grow: <b>' + esc(worst.c.name) + '</b></div>', { dur: 7000 });
+  }
+  if (R.catDelta.length >= 3) {
+    add('<div class="rc-kicker">Areas, vs ' + esc(R.prev.label) + '</div><div class="rc-title">Which areas moved</div><div class="rc-list">' +
+      R.catDelta.map(o => lrow(arrowOf(o.d), o.c.emoji + ' ' + o.c.name, 'was ' + pct(o.from) + '% · ' + (o.d >= 0 ? '+' : '−') + Math.abs(Math.round(o.d * 100)) + ' pts', pct(o.to) + '%', o.d > 0.005 ? 'up2' : o.d < -0.005 ? 'dn2' : '')).join('') + '</div>', { dur: 7000 });
   }
 
   // flawless
@@ -1843,7 +2001,7 @@ function buildSlides(R) {
       (R.flawless.length > 8 ? '<div class="rc-sub">+' + (R.flawless.length - 8) + ' more</div>' : '') + '<div class="rc-sub">Won every single time you answered it.</div>');
   }
 
-  // overall streak, then the habit streak leaderboard
+  // overall streak, then the habit streak leaderboard, then streaks you carried out
   if (R.run >= 2) {
     add('<div class="rc-kicker">On a roll</div><div class="rc-big">' + cnt(R.run) + '</div><div class="rc-title">days in a row</div><div class="rc-sub">' + fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd) + ', every question answered</div>' +
       (R.topRuns.length === 1 ? '<div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.topRuns[0].q.color + '"><i></i>' + esc(habitName(R.topRuns[0].q)) + '</b><span>' + R.topRuns[0].n + ' days in a row</span></div>' : ''));
@@ -1852,6 +2010,10 @@ function buildSlides(R) {
   }
   if (R.topRuns.length >= 2) {
     add('<div class="rc-kicker">Streak leaderboard</div><div class="rc-title">Your longest habit runs</div><div class="rc-list">' + R.topRuns.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 1) + '</span><span class="nm">' + esc(habitName(o.q)) + '<small>' + fmtDate(o.start) + ' → ' + fmtDate(o.end) + '</small></span><b>' + o.n + 'd</b></div>').join('') + '</div>');
+  }
+  if (R.endStreaks.length >= 1) {
+    add('<div class="rc-kicker">Still alive</div><div class="rc-title">Streaks you carried out of ' + (v === 'year' ? 'the year' : 'the ' + word) + '</div><div class="rc-list">' +
+      R.endStreaks.map((o, i) => lrow(String(i + 1), habitName(o.q), 'still going on ' + fmtDate(R.r.end > todayKey() ? todayKey() : R.r.end), o.n + 'd')).join('') + '</div><div class="rc-sub">Keep them going into the next ' + word + '.</div>', { dur: 6500 });
   }
 
   // timing
@@ -1866,6 +2028,29 @@ function buildSlides(R) {
     const mx = Math.max(...R.mon.map(x => x == null ? -1 : x)), bi = R.mon.indexOf(mx);
     add('<div class="rc-kicker">Your best month</div><div class="rc-hero sm">' + MONTHS[bi] + '</div><div class="rc-sub">You averaged ' + pct(mx) + '% that month</div>' + rcBars(R.mon, MONTHS.map(m => m.charAt(0)), bi) +
       (R.leap && R.leap.d >= .05 ? '<div class="rc-chip">Biggest leap: ' + MONTHS[R.leap.i - 1].slice(0, 3) + ' → ' + MONTHS[R.leap.i].slice(0, 3) + ' (+' + pct(R.leap.d) + ' pts)</div>' : ''));
+  }
+  // best week of the month / best quarter of the year
+  if (R.chunks) {
+    const C2 = R.chunks, kindW = C2.kind === 'week' ? 'week' : 'quarter';
+    add('<div class="rc-kicker">Your best ' + kindW + '</div><div class="rc-hero sm">' + esc(C2.names[C2.hi]) + '</div><div class="rc-sub">averaged ' + pct(C2.vals[C2.hi]) + '% · lowest: ' + esc(C2.names[C2.lo]) + ' (' + pct(C2.vals[C2.lo]) + '%)</div>' + rcBars(C2.vals, C2.labels, C2.hi), { dur: 6500 });
+  }
+  // when your perfect days land, and which weekdays you show up
+  if (R.perfect >= 3) {
+    const mxP = Math.max(...R.perfDow), bp = R.perfDow.indexOf(mxP);
+    add('<div class="rc-kicker">Perfect days</div><div class="rc-hero sm">' + WEEKDAYS[R.dowOrder[bp]] + 's</div><div class="rc-sub">' + mxP + ' of your ' + R.perfect + ' perfect days landed on a ' + WEEKDAYS[R.dowOrder[bp]] + '.</div>' + rcBars(R.perfDow, R.dowOrder.map(d => WEEKDAYS[d].charAt(0)), bp));
+  }
+  if (v !== 'week') {
+    const hv = R.showUp.filter(x => x != null);
+    if (hv.length >= 5 && Math.max(...hv) - Math.min(...hv) >= .1) {
+      const mxS = Math.max(...hv), mnS = Math.min(...hv), hiI = R.showUp.indexOf(mxS), loI = R.showUp.indexOf(mnS);
+      add('<div class="rc-kicker">Check-in days</div><div class="rc-hero sm">' + WEEKDAYS[R.dowOrder[hiI]] + 's</div><div class="rc-sub">You checked in on ' + pct(mxS) + '% of ' + WEEKDAYS[R.dowOrder[hiI]] + 's, but only ' + pct(mnS) + '% of ' + WEEKDAYS[R.dowOrder[loI]] + 's.</div>' + rcBars(R.showUp, R.dowOrder.map(d => WEEKDAYS[d].charAt(0)), hiI));
+    }
+  }
+  // morning, afternoon, evening
+  if (R.parts) {
+    const bpI = R.parts.reduce((b, p, i) => p.rate > R.parts[b].rate ? i : b, 0), wpI = R.parts.reduce((b, p, i) => p.rate < R.parts[b].rate ? i : b, 0);
+    add('<div class="rc-kicker">Through the day</div><div class="rc-hero sm">' + R.parts[bpI].n + 's</div><div class="rc-sub">You won ' + pct(R.parts[bpI].rate) + '% of your ' + R.parts[bpI].n.toLowerCase() + ' habits, vs ' + pct(R.parts[wpI].rate) + '% in the ' + R.parts[wpI].n.toLowerCase() + '.</div>' + rcBars(R.parts.map(p => p.rate), R.parts.map(p => p.n), bpI) +
+      '<div class="rc-sub">Your questions run in time-of-day order.</div>');
   }
 
   // best mood day / weekday / month
@@ -1884,6 +2069,18 @@ function buildSlides(R) {
         (still.length ? '<em>Still won: ' + still.map(esc).join(', ') + '</em>' : '') + (note ? '<em>“' + esc(note.length > 70 ? note.slice(0, 67) + '…' : note) + '”</em>' : '') + '</div>';
     };
     add('<div class="rc-kicker">Highs & lows</div>' + card('hi', '🌟 Best day', ex.best) + card('lo', '🧗 Toughest day', ex.worst) + '<div class="rc-sub">Every ' + word + ' has both. You showed up for each.</div>', { dur: 7000 });
+  }
+
+  // personal records
+  {
+    const recs = [];
+    if (R.maxWinDay) { const d = parseKey(R.maxWinDay); recs.push(['🏅', 'Most habits won in a day', WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(R.maxWinDay), String(R.infos[R.maxWinDay].wins)]); }
+    if (R.bestDay && R.infos[R.bestDay].scorable >= 3) { const d = parseKey(R.bestDay); recs.push(['📈', 'Best day score', WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(R.bestDay), pct(R.infos[R.bestDay].score) + '%']); }
+    if (R.run >= 2) recs.push(['🔥', 'Longest check-in streak', fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd), R.run + 'd']);
+    if (R.topRuns[0]) recs.push(['🧱', 'Longest habit streak', habitBase(R.topRuns[0].q), R.topRuns[0].n + 'd']);
+    if (R.winCounts[0]) recs.push(['🏆', 'Most-won habit', habitBase(R.winCounts[0].q), R.winCounts[0].w + '×']);
+    if (R.chunks) recs.push(['⭐', 'Best ' + (R.chunks.kind === 'week' ? 'week' : 'quarter'), R.chunks.names[R.chunks.hi], pct(R.chunks.vals[R.chunks.hi]) + '%']);
+    if (recs.length >= 3) add('<div class="rc-kicker">Personal bests</div><div class="rc-title">Your records this ' + word + '</div><div class="rc-list">' + recs.slice(0, 5).map(r => lrow(r[0], r[1], r[2], r[3])).join('') + '</div>', { dur: 7000 });
   }
 
   if (v !== 'week') {
@@ -1945,7 +2142,11 @@ function buildSlides(R) {
       '<div class="rc-sub">' + R.times.same + ' of ' + R.times.total + ' check-ins were finished the same day</div>');
   }
 
-  // movers
+  // habit movers vs the last period, then first half vs second half
+  if (R.vsUp.length || R.vsDown.length) {
+    const col = (h4, list, sign) => '<div><h4>' + h4 + '</h4>' + (list.length ? list.map(o => '<p><span>' + esc(habitName(o.q)) + '</span><b>' + sign + Math.abs(Math.round(o.d * 100)) + '</b></p>').join('') : '<p><span>None stand out</span></p>') + '</div>';
+    add('<div class="rc-kicker">Habits, vs ' + esc(R.prev.label) + '</div><div class="rc-title">Who rose, who dipped</div><div class="rc-two">' + col('▲ Rose', R.vsUp, '+') + col('▼ Dipped', R.vsDown, '−') + '</div><div class="rc-sub">Change in win rate, in percentage points.</div>', { dur: 7000 });
+  }
   if (up || dn) {
     add('<div class="rc-kicker">' + (up ? 'Glow-up' : 'Cooling off') + '</div>' +
       (up ? '<div class="rc-title">Most improved</div><div class="rc-habit" style="--c:' + up.q.color + '">' + esc(habitName(up.q)) + '</div><div class="rc-fromto"><span>' + pct(up.from) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(up.to) + '%</b></div><div class="rc-sub">first half → second half of the ' + word + '</div>' : '') +
@@ -1963,11 +2164,28 @@ function buildSlides(R) {
     }
   }
 
+  // slip-ups, and what you skipped
+  if (R.missCounts.length >= 2) {
+    add('<div class="rc-kicker">Slip-ups</div><div class="rc-title">Where you slipped most</div><div class="rc-list">' +
+      R.missCounts.map((o, i) => lrow(String(i + 1), habitName(o.q), 'out of ' + o.a + ' answers', o.m + '×')).join('') + '</div><div class="rc-sub">A miss is the answer you weren’t going for. For “avoid” habits, that means you did it.</div>', { dur: 6500 });
+  }
+  if (T.skip >= 3 && R.skipTop.length) {
+    const t0 = R.skipTop[0];
+    add('<div class="rc-kicker">Skipped</div><div class="rc-big">' + cnt(T.skip) + '</div><div class="rc-title">questions marked Skip</div><div class="rc-card"><small>Skipped most</small><b style="--c:' + t0.q.color + '"><i></i>' + esc(habitName(t0.q)) + '</b><span>' + t0.n + ' time' + (t0.n === 1 ? '' : 's') + '</span></div>' +
+      '<div class="rc-sub">Skips don’t count for or against your score or streaks.</div>');
+  }
+
   // trophies
   if (R.trophies.length) add('<div class="rc-kicker">Trophies</div><div class="rc-title">' + R.trophies.length + ' milestone' + (R.trophies.length === 1 ? '' : 's') + ' earned</div><div class="rc-badges">' + R.trophies.slice(0, 6).map(id => { const d = msDef(id); return '<div><div class="rb">' + badgeSVG(d) + '</div><span>' + esc(d.title) + '</span></div>'; }).join('') + '</div>' + (R.trophies.length > 6 ? '<div class="rc-sub">+' + (R.trophies.length - 6) + ' more in your trophy case</div>' : ''));
 
   // notes
   if (R.notes.length) S.push({ dur: 9000, bg: rcBg(bgi++), html: '<div class="rc-kicker">Notes to self</div><div class="rc-title">Moments you wrote down</div><div class="rc-notes">' + R.notes.map(d => '<div class="rc-note"><small>' + WEEKDAYS[parseKey(d).getDay()].slice(0, 3) + ', ' + fmtDate(d) + ' · ' + pct(R.infos[d].score) + '%</small>' + esc(state.days[d].note.length > 160 ? state.days[d].note.slice(0, 157) + '…' : state.days[d].note) + '</div>').join('') + '</div>' + (R.noteCount > 3 ? '<div class="rc-sub">You wrote ' + R.noteCount + ' notes this ' + word + '</div>' : '') });
+  if (R.writing) {
+    const W = R.writing, ld = parseKey(W.longest.k);
+    add('<div class="rc-kicker">Writing</div><div class="rc-title">Your notes, by the numbers</div><div class="rc-tiles">' + tile(W.notes, 'notes written') + tile(W.words, 'words written') +
+      tileT(pct(W.notes / Math.max(1, R.keys.length)) + '%', 'of days had a note') + tileT(String(Math.round(W.words / W.notes)), 'words per note') + '</div>' +
+      '<div class="rc-sub">Longest: ' + W.longest.w + ' words on ' + WEEKDAYS[ld.getDay()].slice(0, 3) + ', ' + fmtDate(W.longest.k) + '.</div>');
+  }
   const ns = R.noteS, haveSplit = ns.withAvg != null && ns.withoutAvg != null && ns.nWith >= 2 && ns.nWithout >= 2;
   if (ns.count >= 3 && (haveSplit || ns.top.length >= 3)) {
     add('<div class="rc-kicker">Your words</div><div class="rc-title">What your notes say</div>' +
@@ -1979,6 +2197,7 @@ function buildSlides(R) {
   const aw = [];
   if (R.rates[0]) aw.push(['🏆', 'MVP habit', habitName(R.rates[0].q)]);
   if (up) aw.push(['🚀', 'Rising star', habitName(up.q)]);
+  else if (R.vsUp[0]) aw.push(['🚀', 'Rising star', habitName(R.vsUp[0].q)]);
   if (R.topRuns[0]) aw.push(['🧱', 'Iron habit', habitName(R.topRuns[0].q) + ' · ' + R.topRuns[0].n + ' days']);
   if (R.keystone[0]) aw.push(['🔑', 'Keystone', habitName(R.keystone[0].q)]);
   if (R.mDrv[0]) aw.push(['😊', 'Mood booster', habitName(R.mDrv[0].q)]);
@@ -2199,8 +2418,8 @@ function kickerB(text) {
 }
 function heroB(text, base) { let size = base; setFont(mg, size, 900); while (size > 64 && mg.measureText(text).width > CW) { size -= 4; setFont(mg, size, 900); } return tb(text, size, 900, { lh: 1.05, maxW: CW }); }
 function chipB(text) {
-  setFont(mg, 40, 800); const w = mg.measureText(text).width + 80;
-  return { h: 88, draw(g, y) { fillRR(g, SW / 2 - w / 2, y, w, 88, 44, 'rgba(255,255,255,.2)'); g.save(); setFont(g, 40, 800); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(text, SW / 2, y + 58); g.restore(); } };
+  setFont(mg, 40, 800); const w = Math.min(mg.measureText(text).width + 80, 1000);
+  return { h: 88, draw(g, y) { fillRR(g, SW / 2 - w / 2, y, w, 88, 44, 'rgba(255,255,255,.2)'); g.save(); setFont(g, 40, 800); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(text, SW / 2, y + 58, w - 40); g.restore(); } };
 }
 function habitB(el) {
   const c = styleVar(el, '--c') || '#ffffff', t = tb(txt(el), 80, 900, { lh: 1.14, maxW: 880 });
@@ -2239,9 +2458,9 @@ function listB(el) {
     let y = y0;
     items.forEach(it => {
       fillRR(g, SW / 2 - RW / 2, y, RW, it.h, 38, 'rgba(255,255,255,.15)');
-      g.save(); setFont(g, 40, 900); g.fillStyle = '#fff'; g.globalAlpha = .7; g.textAlign = 'left'; g.fillText(it.rk, SW / 2 - RW / 2 + pd, y + it.h / 2 + 14); g.restore();
+      g.save(); setFont(g, 40, 900); g.fillStyle = '#fff'; g.globalAlpha = .8; g.textAlign = 'left'; g.fillText(it.rk, SW / 2 - RW / 2 + pd, y + it.h / 2 + 14); g.restore();
       const top = y + (it.h - it.inner) / 2, nx = SW / 2 - RW / 2 + pd + 62; it.nt.draw(g, top, nx, 'left');
-      if (it.sm) { g.save(); setFont(g, 30, 600); g.fillStyle = '#fff'; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(it.sm, nx, top + it.nt.h + 30); g.restore(); }
+      if (it.sm) { g.save(); setFont(g, 30, 600); g.fillStyle = '#fff'; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(it.sm, nx, top + it.nt.h + 30, RW - 62 - pd * 2 - 120); g.restore(); }
       g.save(); setFont(g, 46, 900); g.fillStyle = '#fff'; g.textAlign = 'right'; g.fillText(it.val, SW / 2 + RW / 2 - pd, y + it.h / 2 + 16); g.restore();
       y += it.h + gap;
     }); } };
@@ -2255,7 +2474,7 @@ function tilesB(el) {
     let y = y0;
     rows.forEach((r, ri) => {
       const rw = r.length * tw + (r.length - 1) * gap; let x = SW / 2 - rw / 2;
-      r.forEach(it => { fillRR(g, x, y, tw, rh[ri], 44, 'rgba(255,255,255,.15)'); g.save(); setFont(g, 110, 900); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(it.b, x + tw / 2, y + 138); g.restore(); it.sb.draw(g, y + 156, x + tw / 2, 'center'); x += tw + gap; });
+      r.forEach(it => { fillRR(g, x, y, tw, rh[ri], 44, 'rgba(255,255,255,.15)'); g.save(); setFont(g, 110, 900); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(it.b, x + tw / 2, y + 138, tw - 30); g.restore(); it.sb.draw(g, y + 156, x + tw / 2, 'center'); x += tw + gap; });
       y += rh[ri] + gap; }); } };
 }
 function pillsB(el) {
@@ -2275,7 +2494,7 @@ function barsB(el) {
   const n = Math.max(1, bars.length), gap = 14, W2 = 900, bw = (W2 - (n - 1) * gap) / n, AH = 380;
   return { h: AH + 70, draw(g, y) {
     bars.forEach((b, i) => { const x = SW / 2 - W2 / 2 + i * (bw + gap), bh = Math.max(8, b.h / 100 * AH); g.save(); g.fillStyle = b.hi ? '#fff' : 'rgba(255,255,255,.34)'; xpRound(g, x, y + AH - bh, bw, bh, Math.min(16, bw / 2)); g.fill(); g.restore();
-      g.save(); setFont(g, 32, 800); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'center'; g.fillText(b.l, x + bw / 2, y + AH + 46); g.restore(); }); } };
+      g.save(); setFont(g, 32, 800); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'center'; g.fillText(b.l, x + bw / 2, y + AH + 46, bw + gap - 2); g.restore(); }); } };
 }
 function ringB(el) {
   const p = el.querySelector('.p'), off = parseFloat(styleVar(p, '--off')) || 326.7, frac = clamp(1 - off / 326.7, 0, 1), label = txt(el.querySelector('.rc-ringtxt')), D = 520, sw = 28;
@@ -2390,6 +2609,26 @@ function sumB(el) {
   return { h: rows * th + (rows - 1) * gap, draw(g, y0) {
     items.forEach((it, i) => { const x = SW / 2 - tw - gap / 2 + (i % 2) * (tw + gap), y = y0 + Math.floor(i / 2) * (th + gap); fillRR(g, x, y, tw, th, 48, 'rgba(255,255,255,.15)'); g.save(); g.textAlign = 'center'; g.fillStyle = '#fff'; setFont(g, 96, 900); g.fillText(it.b, x + tw / 2, y + 110); setFont(g, 34, 700); g.globalAlpha = .82; g.fillText(it.s, x + tw / 2, y + 160); g.restore(); }); } };
 }
+// the trend-line charts: redrawn from the numbers stored on the chart's data- attributes
+function lineB(el) {
+  const jp = k => { try { return JSON.parse(el.getAttribute('data-' + k) || '[]'); } catch (e) { return []; } };
+  const S = jp('s'), L = jp('l'), N = jp('n'), Cc = jp('c'), sc = el.getAttribute('data-sc') || 'pct';
+  const W2 = 900, H2 = 400, pl = 76, pr = 16, pt = 18, pb = 64, n = Math.max(1, ...S.map(a => a.length)), lo = sc === 'five' ? 1 : 0, hi = sc === 'five' ? 5 : 1, grid = sc === 'five' ? [1, 3, 5] : [0, .5, 1];
+  return { h: H2 + (N.length > 1 ? 96 : 20), draw(g, y0) {
+    const ox = SW / 2 - W2 / 2, x = i => ox + pl + (n === 1 ? (W2 - pl - pr) / 2 : i * (W2 - pl - pr) / (n - 1)), y = v => y0 + pt + (1 - (v - lo) / (hi - lo)) * (H2 - pt - pb);
+    g.save(); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.25)';
+    grid.forEach(v => { g.beginPath(); g.moveTo(ox + pl, y(v)); g.lineTo(ox + W2 - pr, y(v)); g.stroke(); g.fillStyle = 'rgba(255,255,255,.85)'; setFont(g, 28, 800); g.textAlign = 'right'; g.fillText(sc === 'five' ? String(v) : String(Math.round(v * 100)), ox + pl - 16, y(v) + 10); });
+    L.forEach((t, i) => { if (!t) return; g.fillStyle = 'rgba(255,255,255,.85)'; setFont(g, 28, 800); g.textAlign = 'center'; g.fillText(t, x(i), y0 + H2 - 16); });
+    S.forEach((vals, si) => {
+      const col = Cc[si] || '#fff'; g.strokeStyle = col; g.lineWidth = si === 0 ? 7 : 6; g.lineCap = 'round'; g.lineJoin = 'round';
+      let seg = []; const flush = () => { if (seg.length > 1) { g.beginPath(); g.moveTo(x(seg[0]), y(vals[seg[0]])); for (let j = 1; j < seg.length; j++) { const a = seg[j - 1], b = seg[j], mx = (x(a) + x(b)) / 2; g.bezierCurveTo(mx, y(vals[a]), mx, y(vals[b]), x(b), y(vals[b])); } g.stroke(); } seg = []; };
+      vals.forEach((v, i) => { if (v == null) flush(); else seg.push(i); }); flush();
+      if (n <= 31 && !(N[si] || '').startsWith('7-day')) { g.fillStyle = col; vals.forEach((v, i) => { if (v != null) { g.beginPath(); g.arc(x(i), y(v), n > 12 ? 7 : 10, 0, Math.PI * 2); g.fill(); } }); }
+    });
+    g.restore();
+    if (N.length > 1) { const names = N.map((nm, i) => ({ nm, c: Cc[i] || '#fff' })); setFont(mg, 32, 800); const tot = names.reduce((s, o) => s + mg.measureText(o.nm).width + 70, 0); let lx = SW / 2 - tot / 2 + 10; g.save(); setFont(g, 32, 800); g.textAlign = 'left'; names.forEach(o => { fillRR(g, lx, y0 + H2 + 36, 40, 10, 5, o.c); g.fillStyle = '#fff'; g.globalAlpha = .9; g.fillText(o.nm, lx + 52, y0 + H2 + 50); lx += mg.measureText(o.nm).width + 80; }); g.restore(); }
+  } };
+}
 const SHB = {
   'rc-kicker': el => kickerB(txt(el)),
   'rc-hero': el => heroB(txt(el), el.classList.contains('sm') ? 128 : 156),
@@ -2398,7 +2637,7 @@ const SHB = {
   'rc-sub': el => { const wide = el.classList.contains('wide'); return tb(txt(el), wide ? 48 : 42, 600, { alpha: .88, maxW: wide ? 900 : 860, lh: 1.38 }); },
   'rc-chip': el => chipB(txt(el)), 'rc-habit': habitB, 'rc-fromto': fromtoB, 'rc-card': cardB, 'rc-list': listB, 'rc-tiles': tilesB, 'rc-pills': pillsB,
   'rc-bars': barsB, 'rc-ringwrap': ringB, 'rc-dots': dotsB, 'rc-bar': barB, 'rc-cal': calB, 'rc-heat': heatB, 'rc-hl': heatLabelsB, 'rc-cats': catsB,
-  'rc-day': dayB, 'rc-wp': wpB, 'rc-two': twoB, 'rc-awards': awardsB, 'rc-badges': badgesB, 'rc-notes': notesB, 'rc-sum': sumB
+  'rc-day': dayB, 'rc-wp': wpB, 'rc-two': twoB, 'rc-awards': awardsB, 'rc-badges': badgesB, 'rc-notes': notesB, 'rc-sum': sumB, 'rc-line': lineB
 };
 function svgToImage(svg) {
   return new Promise(res => {
@@ -2801,5 +3040,5 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 window.__done = { go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
-  backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
+  backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys, endStreak } };
 })();

@@ -1,4 +1,4 @@
-# Done (v2.0)
+# Done (v2.1)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -17,7 +17,8 @@ Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
 ## What's new
-- v2.0: Mood and energy ratings (Check-In, Trends, recaps). Speed tools: unanswered-only filter, jump to next unanswered, skip the rest. Backup reminder (with an on/off switch in Settings). Memories ("a year ago today") and notes search with mood filters.
+- v2.1: Much richer recaps. Trend lines, "vs last period" comparisons, consistency, most-won habits, area-of-life movers, personal bests, streaks carried out, best week/quarter, perfect-day and show-up weekdays, time-of-day, mood and energy trends, slip-ups, skips and writing stats. Every new slide can be saved as a picture.
+- v2.0: Mood and energy ratings, speed tools, backup reminder, memories, notes search.
 - v1.9: Back to today button on Trends. App lock removed.
 - v1.7: Skip answer; save any recap slide as a picture.
 - v1.6: Save week/month/year mosaic as a photo.

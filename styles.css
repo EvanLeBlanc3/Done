@@ -456,6 +456,7 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .rc-blob.c{width:210px;height:210px;left:18%;bottom:-80px;animation-delay:-8s}
 @keyframes drift{to{transform:translate(46px,-56px) scale(1.18)}}
 .rc-prog{position:absolute;left:14px;right:14px;top:calc(var(--sat) + 10px);display:flex;gap:4px;z-index:7}
+.rc-prog.many{gap:2px}
 .rc-prog i{flex:1;height:3.5px;border-radius:9px;background:rgba(255,255,255,.28);overflow:hidden}
 .rc-prog b{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:0 50%}
 .rc-x,.rc-share{position:absolute;top:calc(var(--sat) + 22px);width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.24);display:grid;place-items:center;z-index:8;transition:transform .15s}
@@ -686,8 +687,6 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 /* ============================================================
    v2.0 — mood & energy, speed tools, backup nudge, memories, search
    ============================================================ */
-
-/* ---------- mood & energy card (Check-In) ---------- */
 .mood-card{background:var(--surface);border-radius:20px;padding:14px 14px 12px;margin-top:12px;box-shadow:var(--shadow)}
 .mc-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px}
 .mc-h b{font-size:15px;font-weight:800}
@@ -713,7 +712,6 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .rate-b svg rect.on{opacity:.8}
 .rate-b.sel svg rect{fill:var(--rc);opacity:.3}
 .rate-b.sel svg rect.on{opacity:1}
-/* small static icons (Trends, search, memories) */
 .fi,.bi{display:inline-block;width:22px;height:22px;flex:none;vertical-align:middle}
 .fi svg,.bi svg{width:100%;height:100%}
 .fi .bg{fill:var(--rc);stroke:none}
@@ -723,7 +721,6 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .bi rect{fill:var(--muted);opacity:.28}
 .bi rect.on{fill:var(--rc);opacity:1}
 
-/* ---------- speed tools ---------- */
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 .tools:has(> :only-child){grid-template-columns:1fr}
 #checkinScroll{padding-bottom:88px}
@@ -744,7 +741,6 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .q.flash{animation:flash 1.1s ease}
 @keyframes flash{0%{box-shadow:0 0 0 0 var(--accent)}25%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:var(--shadow)}}
 
-/* ---------- backup nudge + memories ---------- */
 .banner.bk{background:linear-gradient(135deg,#b4501f,#e58a3a)}
 .btn-pill{flex:none;margin-right:4px;padding:9px 14px;border-radius:99px;background:#fff;color:#7a3410;font-size:13px;font-weight:800;transition:transform .15s}
 .btn-pill:active{transform:scale(.94)}
@@ -766,7 +762,6 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .mem-row p{font-size:14px;font-weight:600;line-height:1.4;margin-top:8px;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
 .sheet .mem-list{margin-top:4px}
 
-/* ---------- search ---------- */
 #find{position:absolute;inset:0;z-index:45;display:flex;flex-direction:column;background:var(--bg);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(14px);
   transition:opacity .25s ease,transform .32s cubic-bezier(.22,.9,.3,1),visibility 0s linear .32s}
 #find.open{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition-delay:0s}
@@ -795,3 +790,20 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .fd-item p{font-size:15px;font-weight:600;line-height:1.42;margin-top:7px;white-space:pre-wrap;overflow-wrap:anywhere}
 .fd-item p.none{color:var(--muted);font-style:italic}
 .fd-item mark{background:color-mix(in srgb,var(--accent) 38%,transparent);color:inherit;border-radius:4px;padding:0 2px}
+
+/* ============================================================
+   v2.1 — richer recaps: line charts and compare rows
+   ============================================================ */
+.rc-line{width:min(344px,100%);margin-top:8px}
+.rc-line svg{width:100%;height:auto;overflow:visible}
+.rc-line .g{stroke:rgba(255,255,255,.22);stroke-width:1}
+.rc-line text{font-family:inherit;font-size:9.5px;font-weight:800;fill:rgba(255,255,255,.82)}
+.rc-line .ln{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:lineDraw 1.5s .45s cubic-bezier(.3,.8,.3,1) forwards}
+.rc-line .dt{opacity:0;animation:fadeUp .4s 1.4s ease forwards}
+@keyframes lineDraw{to{stroke-dashoffset:0}}
+@keyframes fadeUp{to{opacity:1}}
+.rc-leg{display:flex;justify-content:center;gap:16px;margin-top:8px;font-size:12px;font-weight:800;opacity:.9}
+.rc-leg span{display:flex;align-items:center;gap:6px}
+.rc-leg i{width:16px;height:4px;border-radius:2px;display:block}
+.rc-row .rk.up2{opacity:1;color:#b9f5cf}
+.rc-row .rk.dn2{opacity:1;color:#ffc2c2}
