@@ -58,6 +58,7 @@ const SEED = [
   ['creatine', 'Did you take creatine?', 1],
   ['breakfast','Did you eat breakfast?', 1],
   ['walk',     'Did you take a walk?', 1],
+  ['steps',    'Did you hit 10K steps?', 1],
   ['workout',  'Did you work out?', 1],
   ['abs',      'Did you do an ab exercise?', 1],
   ['lunch',    'Did you eat lunch?', 1],
@@ -70,11 +71,13 @@ const SEED = [
   ['write',    'Did you write something besides a journal entry?', 1],
   ['newthing', 'Did you try something new?', 1],
   ['artist',   'Did you discover a new artist?', 1],
+  ['record',   'Did you listen to a record?', 1],
   ['joy',      'Did you do something purely for the joy of it?', 1],
   ['laugh',    'Did you laugh?', 1],
   ['compliment','Did you compliment someone?', 1],
   ['kind',     'Did you do something kind for someone besides a compliment?', 1],
   ['dinner',   'Did you eat dinner?', 1],
+  ['scratch',  'Did you cook a meal from scratch?', 1],
   ['junk',     'Did you eat junk food?', 0],
   ['processed','Did you eat processed food?', 0],
   ['orderout', 'Did you order food out?', 0],
@@ -83,6 +86,7 @@ const SEED = [
   ['water',    'Did you drink 3 liters of water?', 1],
   ['buy',      'Did you buy something you didn’t need?', 0],
   ['doom',     'Did you doomscroll?', 0],
+  ['social',   'Did you use social media?', 0],
   ['game',     'Did you play a video game?', 0],
   ['mom',      'Did you call Mom?', 1],
   ['dad',      'Did you call Dad?', 1],
@@ -97,7 +101,7 @@ const SEED = [
 ];
 // the original 26 ids, in their v1.0 order (their colors are fixed by this order)
 const ORIG = ['sleep','bed','teeth_am','vitamins','creatine','breakfast','walk','lunch','veg','protein','outside','skill','read','photo','write','joy','dinner','junk','processed','water','mom','dad','sibs','journal','teeth_pm','bed10'];
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 const V2_IDS = ['workout','abs','newthing','artist','compliment','kind','drink','smoke','buy','doom','game','friend','screens'];
 const V3_IDS = ['laugh','seefriend','cry'];
 const V4_IDS = ['dream','orderout'];
@@ -510,7 +514,7 @@ function renderTrends(keepScroll) {
     '<div class="stat"><div class="n">' + sc.cur + (sc.cur >= 3 ? ' 🔥' : '') + '</div><div class="l">Day streak</div><div class="s">best ever: ' + sc.best + '</div></div></div>';
 
   // --- Day blocks ---
-  h += '<div class="card"><h3>' + (view === 'year' ? 'Your year in blocks' : 'Day blocks') + '</h3><div class="cap">' +
+  h += '<div class="card"><div class="card-hd"><h3>' + (view === 'year' ? 'Your year in blocks' : 'Day blocks') + '</h3><button type="button" class="photo-btn" data-act="xpOpen" aria-label="Save as a photo"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 016.5 6h1.2l1.1-1.6A1.5 1.5 0 0110 3.8h4a1.5 1.5 0 011.2.6L16.3 6h1.2A2.5 2.5 0 0120 8.5v8a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg>Save photo</button></div><div class="cap">' +
     (view === 'year' ? 'Brighter = a better day. Tap any day to open it.' : 'Each square is a habit, filled with its color when you won it. Tap a day to open it.') + '</div>';
   if (view === 'week') {
     const cols = Math.ceil(Math.max(1, state.questions.filter(isActive).length) / 2);
@@ -780,10 +784,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer and note, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.5</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.6</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.5', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.6', settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -1179,91 +1183,18 @@ function closeRecap() {
 }
 
 /* ============================================================
-   EVENTS
-   ============================================================ */
-const actions = {
-  tab: el => go(el.dataset.tab),
-  prevDay: () => changeDay(-1),
-  nextDay: () => changeDay(1),
-  today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
-  answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
-  trView: el => { tr.view = el.dataset.v; tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
-  trPrev: () => { tr.anchor = shiftAnchor(tr.view, tr.anchor, -1); renderTrends(); Sound.play('tick'); },
-  trNext: () => { const n = shiftAnchor(tr.view, tr.anchor, 1); if (periodRange(tr.view, tr.anchor).end >= todayKey()) return; tr.anchor = n > todayKey() ? todayKey() : n; renderTrends(); Sound.play('tick'); },
-  openDay: el => { Sound.play('tick'); openDay(el.dataset.day); },
-  qAdd: () => questionSheet(null),
-  qEdit: el => questionSheet(el.dataset.id),
-  qUp: el => moveQ(el.dataset.id, -1),
-  qDown: el => moveQ(el.dataset.id, 1),
-  qRestore: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (q && q.off.length) { q.off[q.off.length - 1].to = todayKey(); save(); Sound.play('add'); renderQuestions(); toast('Question restored'); } },
-  qPurge: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (!q) return;
-    confirmSheet('Delete forever?', '“' + q.text + '” and every answer you ever gave to it will be erased. This can’t be undone.', 'Delete forever', () => {
-      state.questions = state.questions.filter(x => x.id !== q.id); Object.keys(state.days).forEach(k => delete state.days[k].a[q.id]); save(); Sound.play('remove'); renderQuestions(); toast('Deleted');
-    }, true); },
-  theme: el => { state.settings.theme = el.dataset.t; save(); applyTheme(el.dataset.t, true); $$('.theme').forEach(t => t.classList.toggle('on', t === el)); Sound.play('tick'); },
-  weekStart: el => { state.settings.weekStart = Number(el.dataset.v); save(); $('#wkSeg').style.setProperty('--i', state.settings.weekStart); $$('#wkSeg button').forEach(b => b.classList.toggle('on', b === el)); Sound.play('tick'); },
-  export: () => exportBackup(),
-  copyBackup: () => copyBackup(),
-  importFile: () => $('#fileIn').click(),
-  importPaste: () => pasteSheet(),
-  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
-    state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
-  }, true),
-  closeSheet: () => closeSheet(),
-  hxPick: el => { tr.habit = el.dataset.id; Sound.play('tick'); updateExplorer(); },
-  hmToggle: () => { tr.hmAll = !tr.hmAll; Sound.play('tick'); const b = $('#hmBody'); if (b) b.innerHTML = hmBody(tr.dk || deepKeys(tr.view, periodRange(tr.view, tr.anchor))); const c = $('#hmBody') && $('#hmBody').parentElement.querySelector('.cap'); if (c) c.textContent = (tr.hmAll ? 'Every habit' : 'The 10 habits whose results swing most') + ', day by day.'; },
-  openRecap: el => openRecap(el.dataset.v, el.dataset.a),
-  bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
-  rcClose: () => closeRecap(),
-  rcReplay: () => showSlide(0),
-  celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
-  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } }
-};
-document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
-  const fn = actions[el.dataset.act]; if (fn) fn(el, e);
-  const a = document.activeElement; if (a && a !== el && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !el.contains(a)) a.blur();
-});
-document.addEventListener('change', e => {
-  if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
-  if (e.target.id === 'datePick') {
-    const v = e.target.value, t = todayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-    viewKey = v > t ? t : v; followToday = viewKey === t; renderCheckin('enter'); Sound.play('tick');
-  }
-});
-document.addEventListener('input', e => {
-  if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
-  if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
-});
-document.addEventListener('change', e => { if (e.target.id === 'volSl') Sound.play('yes'); });
-// scroll an element into view inside its own scroll area only (scrollIntoView can also shift the outer app frame)
-function scrollInto(el, where) {
-  const sc = el.closest('.scroll, .sheet'); if (!sc) return;
-  const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
-  const target = where === 'center' ? sc.scrollTop + (a.top - b.top) - (b.height / 2 - a.height / 2) : sc.scrollTop + (a.bottom > b.bottom - 16 ? a.bottom - b.bottom + 24 : 0);
-  sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-}
-document.addEventListener('focusin', e => { if (e.target.id === 'noteTx') setTimeout(() => scrollInto(e.target, 'center'), 380); });
-document.addEventListener('focusout', e => { if (e.target.id === 'noteTx') flushNote(); });
-// tapping empty space closes the keyboard
-document.addEventListener('touchstart', e => { const a = document.activeElement; if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !e.target.closest('textarea,input,button,[data-act],label')) a.blur(); }, { passive: true });
-// keep scroll inside the scroll areas only (stops the whole page rubber-banding)
-document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea, .cel-card')) e.preventDefault(); }, { passive: false });
-['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
-
-/* ============================================================
    DEEP-DIVE ANALYTICS (shared by Trends and Recaps)
    ============================================================ */
 const OTHER_CAT = { id: 'other', name: 'Your own', emoji: '⭐', color: '#9aa1c9' };
 const CATS = [
   { id: 'rest',    name: 'Sleep & Rest',   emoji: '😴', color: '#7c8cff', ids: ['sleep', 'dream', 'screens', 'bed10'] },
-  { id: 'body',    name: 'Body',           emoji: '💪', color: '#ff7a59', ids: ['workout', 'abs', 'walk', 'outside', 'water', 'vitamins', 'creatine'] },
-  { id: 'food',    name: 'Food',           emoji: '🥗', color: '#7ed957', ids: ['breakfast', 'lunch', 'dinner', 'veg', 'protein', 'junk', 'processed', 'orderout'] },
-  { id: 'mind',    name: 'Mind & Growth',  emoji: '🧠', color: '#b57bff', ids: ['skill', 'read', 'write', 'journal', 'newthing', 'artist', 'photo'] },
+  { id: 'body',    name: 'Body',           emoji: '💪', color: '#ff7a59', ids: ['workout', 'abs', 'walk', 'steps', 'outside', 'water', 'vitamins', 'creatine'] },
+  { id: 'food',    name: 'Food',           emoji: '🥗', color: '#7ed957', ids: ['breakfast', 'lunch', 'dinner', 'scratch', 'veg', 'protein', 'junk', 'processed', 'orderout'] },
+  { id: 'mind',    name: 'Mind & Growth',  emoji: '🧠', color: '#b57bff', ids: ['skill', 'read', 'write', 'journal', 'newthing', 'artist', 'record', 'photo'] },
   { id: 'people',  name: 'Connection',     emoji: '🫶', color: '#ff6fa8', ids: ['mom', 'dad', 'sibs', 'friend', 'seefriend', 'compliment', 'kind'] },
   { id: 'joy',     name: 'Joy & Feelings', emoji: '😄', color: '#ffc93c', ids: ['joy', 'laugh', 'cry'] },
   { id: 'routine', name: 'Routines',       emoji: '🛏️', color: '#4fc3f7', ids: ['bed', 'teeth_am', 'teeth_pm'] },
-  { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'buy', 'doom', 'game'] }
+  { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'buy', 'doom', 'social', 'game'] }
 ];
 const catOf = q => CATS.find(c => c.ids.includes(q.id)) || OTHER_CAT;
 const fmtHour = h => { let H = Math.floor(h), M = Math.round((h - H) * 60); if (M === 60) { H++; M = 0; } const ap = H >= 12 && H < 24 ? 'PM' : 'AM'; return (H % 12 === 0 ? 12 : H % 12) + ':' + pad(M) + ' ' + ap; };
@@ -1873,6 +1804,227 @@ function buildSlides(R) {
 }
 
 /* ============================================================
+   SAVE YOUR MOSAIC AS A PHOTO (week / month / year)
+   Draws the picture on a canvas, then hands it to the iPhone share
+   sheet ("Save Image" puts it in Photos). Falls back to a download.
+   ============================================================ */
+const xp = { url: null, file: null, name: '', view: 'week' };
+const XP_FONT = 'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif';
+
+function themeColors() {
+  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+  return { bg: g('--bg'), surface: g('--surface'), surface2: g('--surface2'), text: g('--text'), muted: g('--muted'), accent: g('--accent'), accentInk: g('--accent-ink'), h1: g('--h1'), h2: g('--h2'), loss: g('--loss'), track: g('--track') };
+}
+function xpRound(g, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function xpText(g, s, x, y, size, weight, color, align) {
+  g.font = weight + ' ' + size + 'px ' + XP_FONT; g.fillStyle = color; g.textAlign = align || 'left'; g.textBaseline = 'alphabetic'; g.fillText(s, x, y);
+}
+function xpCell(g, th, inf, q, x, y, s) {
+  const v = inf && inf.a ? inf.a[q.id] : undefined;
+  let c = th.track, a = 1;
+  if (v === 1 || v === 0) { if (v === q.good) c = q.color; else { c = th.loss; a = .85; } }
+  g.globalAlpha = a; g.fillStyle = c; xpRound(g, x, y, s, s, s * .24); g.fill(); g.globalAlpha = 1;
+}
+
+function planWeek(iw, th, r, today, keys) {
+  const act = state.questions.filter(isActive), ns = keys.map(k => (k > today ? act : dayQs(k)).length), nMax = Math.max(1, ...ns);
+  const rowsN = 3, cols = Math.ceil(nMax / rowsN), labW = 150, pctW = 130, gap = 5, aw = iw - labW - pctW - 20;
+  const cell = Math.min(46, Math.floor((aw - (cols - 1) * gap) / cols)), mh = rowsN * cell + (rowsN - 1) * gap, rowH = mh + 40;
+  return { h: keys.length * rowH - 20, draw(g, ox, oy) {
+    keys.forEach((k, i) => {
+      const y0 = oy + i * rowH, d = parseKey(k), fut = k > today, inf = fut ? null : dayInfo(k), qs = fut ? act : dayQs(k);
+      if (k === today) { g.fillStyle = th.surface2; xpRound(g, ox - 22, y0 - 14, iw + 44, mh + 28, 26); g.fill(); }
+      xpText(g, WEEKDAYS[d.getDay()].slice(0, 3).toUpperCase(), ox + labW / 2 - 6, y0 + 32, 25, 800, th.muted, 'center');
+      xpText(g, String(d.getDate()), ox + labW / 2 - 6, y0 + 82, 48, 800, th.text, 'center');
+      const x0 = ox + labW + 10;
+      qs.forEach((q, j) => {
+        const rr = Math.floor(j / cols), cc = j % cols;
+        if (fut) { g.globalAlpha = .55; g.fillStyle = th.track; xpRound(g, x0 + cc * (cell + gap), y0 + rr * (cell + gap), cell, cell, cell * .24); g.fill(); g.globalAlpha = 1; }
+        else xpCell(g, th, inf, q, x0 + cc * (cell + gap), y0 + rr * (cell + gap), cell);
+      });
+      const label = inf && inf.any ? pct(inf.score) + '%' : '—';
+      xpText(g, label, ox + iw, y0 + mh / 2 + 12, 36, 800, inf && inf.complete ? th.accent : th.muted, 'right');
+    });
+  } };
+}
+function planMonth(iw, th, r, today, keys) {
+  const ws = state.settings.weekStart, act = state.questions.filter(isActive), first = parseKey(r.start), lead = (first.getDay() - ws + 7) % 7, rowsN = Math.ceil((lead + keys.length) / 7);
+  const gap = 10, tw = Math.floor((iw - 6 * gap) / 7), n = Math.max(1, act.length), cols = Math.ceil(Math.sqrt(n)), mrows = Math.ceil(n / cols), pad = 8, cg = 2;
+  const cell = Math.floor((tw - 2 * pad - (cols - 1) * cg) / cols), tileH = 40 + mrows * cell + (mrows - 1) * cg + pad, headH = 50, sx = Math.floor((iw - (7 * tw + 6 * gap)) / 2);
+  return { h: headH + rowsN * (tileH + gap) - gap, draw(g, ox, oy) {
+    for (let i = 0; i < 7; i++) xpText(g, WEEKDAYS[(i + ws) % 7].charAt(0), ox + sx + i * (tw + gap) + tw / 2, oy + 30, 26, 800, th.muted, 'center');
+    keys.forEach((k, i) => {
+      const idx = lead + i, col = idx % 7, row = Math.floor(idx / 7), tx = ox + sx + col * (tw + gap), ty = oy + headH + row * (tileH + gap), fut = k > today, inf = fut ? null : dayInfo(k);
+      g.globalAlpha = fut ? .4 : 1; g.fillStyle = th.surface2; xpRound(g, tx, ty, tw, tileH, 18); g.fill(); g.globalAlpha = 1;
+      if (inf && inf.complete) { g.strokeStyle = th.accent; g.globalAlpha = .75; g.lineWidth = 3; xpRound(g, tx + 1.5, ty + 1.5, tw - 3, tileH - 3, 17); g.stroke(); g.globalAlpha = 1; }
+      xpText(g, String(parseKey(k).getDate()), tx + pad + 4, ty + 29, 24, 800, k === today ? th.accent : th.muted, 'left');
+      if (inf && inf.any) dayQs(k).forEach((q, j) => xpCell(g, th, inf, q, tx + pad + (j % cols) * (cell + cg), ty + 40 + Math.floor(j / cols) * (cell + cg), cell));
+    });
+  } };
+}
+function planYear(iw, th, r, today, keys) {
+  const ws = state.settings.weekStart, y = parseKey(r.start).getFullYear(), gx = 30, gy = 34, mw = Math.floor((iw - 2 * gx) / 3), cg = 5, cs = Math.floor((mw - 6 * cg) / 7), monthH = 52 + 6 * (cs + cg), sx = Math.floor((iw - (3 * mw + 2 * gx)) / 2);
+  return { h: 4 * monthH + 3 * gy, draw(g, ox, oy) {
+    for (let m = 0; m < 12; m++) {
+      const bx = ox + sx + (m % 3) * (mw + gx), by = oy + Math.floor(m / 3) * (monthH + gy), days = new Date(y, m + 1, 0).getDate(), lead = (new Date(y, m, 1, 12).getDay() - ws + 7) % 7;
+      xpText(g, MONTHS[m].slice(0, 3).toUpperCase(), bx + 2, by + 28, 26, 800, th.muted, 'left');
+      for (let d = 1; d <= days; d++) {
+        const k = y + '-' + pad(m + 1) + '-' + pad(d); if (k > today) continue;
+        const idx = lead + d - 1, cx = bx + (idx % 7) * (cs + cg), cy = by + 52 + Math.floor(idx / 7) * (cs + cg), inf = dayInfo(k);
+        if (inf.any) { g.globalAlpha = .22 + .78 * inf.score; g.fillStyle = th.accent; } else { g.globalAlpha = 1; g.fillStyle = th.track; }
+        xpRound(g, cx, cy, cs, cs, cs * .26); g.fill(); g.globalAlpha = 1;
+      }
+    }
+  } };
+}
+
+function renderMosaicCanvas(view, r) {
+  const th = themeColors(), W = 1080, HD = 330, P = 40, today = todayKey();
+  const keys = rangeKeys(r.start, r.end), elapsed = keys.filter(k => k <= today), infos = {}; elapsed.forEach(k => infos[k] = dayInfo(k));
+  const data = elapsed.filter(k => infos[k].any), done = elapsed.filter(k => infos[k].complete).length, perfect = elapsed.filter(k => infos[k].complete && infos[k].wins === infos[k].total).length;
+  const avg = data.length ? mean(data.map(k => infos[k].score)) : 0, iw = W - 2 * P - 72;
+  const plan = (view === 'week' ? planWeek : view === 'month' ? planMonth : planYear)(iw, th, r, today, keys);
+  const panelY = HD + 44, panelH = plan.h + 72, legendY = panelY + panelH + 62, H = legendY + 150;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = th.bg; g.fillRect(0, 0, W, H);
+  // header band
+  const grd = g.createLinearGradient(0, 0, W, HD * 1.4); grd.addColorStop(0, th.h1); grd.addColorStop(1, th.h2);
+  g.fillStyle = grd; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, HD - 64); g.arcTo(W, HD, W - 64, HD, 64); g.lineTo(64, HD); g.arcTo(0, HD, 0, HD - 64, 64); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.18)'; xpRound(g, 56, 66, 64, 64, 18); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 8; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(72, 99); g.lineTo(84, 111); g.lineTo(104, 87); g.stroke();
+  xpText(g, 'Done', 138, 114, 46, 800, '#fff', 'left');
+  const tag = { week: 'WEEK IN BLOCKS', month: 'MONTH IN BLOCKS', year: 'YEAR IN BLOCKS' }[view];
+  g.font = '800 25px ' + XP_FONT; const tw = g.measureText(tag).width + 44;
+  g.fillStyle = 'rgba(255,255,255,.2)'; xpRound(g, W - 56 - tw, 70, tw, 56, 28); g.fill(); xpText(g, tag, W - 56 - tw / 2, 107, 25, 800, '#fff', 'center');
+  const title = periodLabel(view, r); let fs = 112; g.font = '900 ' + fs + 'px ' + XP_FONT; while (g.measureText(title).width > W - 112 && fs > 50) { fs -= 4; g.font = '900 ' + fs + 'px ' + XP_FONT; }
+  xpText(g, title, 56, 238, fs, 900, '#fff', 'left');
+  xpText(g, done + ' check-in' + (done === 1 ? '' : 's') + '  ·  ' + pct(avg) + '% avg score  ·  ' + perfect + ' perfect day' + (perfect === 1 ? '' : 's'), 56, 292, 33, 700, 'rgba(255,255,255,.86)', 'left');
+  // panel
+  g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 36; g.shadowOffsetY = 12; g.fillStyle = th.surface; xpRound(g, P, panelY, W - 2 * P, panelH, 48); g.fill(); g.restore();
+  plan.draw(g, P + 36, panelY + 36);
+  // legend + footer
+  const ly = legendY;
+  if (view === 'year') {
+    xpText(g, 'Rough day', P + 6, ly + 22, 26, 700, th.muted, 'left');
+    [.25, .5, .75, 1].forEach((a, i) => { g.globalAlpha = a; g.fillStyle = th.accent; xpRound(g, P + 190 + i * 40, ly, 30, 30, 8); g.fill(); g.globalAlpha = 1; });
+    xpText(g, 'Great day', P + 190 + 4 * 40 + 8, ly + 22, 26, 700, th.muted, 'left');
+  } else {
+    let x = P + 6;
+    [PALETTE[0], PALETTE[9], PALETTE[18]].forEach((c, i) => { g.fillStyle = c; xpRound(g, x + i * 22, ly, 20, 30, 6); g.fill(); });
+    xpText(g, 'Won', x + 74, ly + 23, 26, 700, th.muted, 'left'); x += 74 + 70;
+    g.globalAlpha = .85; g.fillStyle = th.loss; xpRound(g, x, ly, 30, 30, 8); g.fill(); g.globalAlpha = 1; xpText(g, 'Missed', x + 42, ly + 23, 26, 700, th.muted, 'left'); x += 42 + 110;
+    g.fillStyle = th.track; xpRound(g, x, ly, 30, 30, 8); g.fill(); xpText(g, 'Unanswered', x + 42, ly + 23, 26, 700, th.muted, 'left');
+  }
+  xpText(g, 'Made with Done', P + 6, ly + 100, 28, 800, th.text, 'left');
+  xpText(g, fmtDate(today, true), W - P - 6, ly + 100, 26, 700, th.muted, 'right');
+  return cv;
+}
+
+function exportMosaic(view, anchor) {
+  const r = periodRange(view, anchor), today = todayKey();
+  if (!rangeKeys(r.start, r.end).some(k => k <= today && dayInfo(k).any)) { toast('Nothing to save for that ' + view + ' yet'); return; }
+  let cv; try { cv = renderMosaicCanvas(view, r); } catch (e) { toast('Couldn’t make the picture'); return; }
+  const name = 'Done-' + view + '-' + (view === 'week' ? r.start : view === 'month' ? r.start.slice(0, 7) : r.start.slice(0, 4)) + '.png';
+  cv.toBlob(blob => {
+    if (!blob) { toast('Couldn’t make the picture'); return; }
+    if (xp.url) URL.revokeObjectURL(xp.url);
+    xp.url = URL.createObjectURL(blob); xp.name = name; xp.view = view;
+    try { xp.file = new File([blob], name, { type: 'image/png' }); } catch (e) { xp.file = null; }
+    openSheet('<h2>Your ' + view + ' mosaic</h2><p class="sub">Tap <b>Save to Photos</b>, then choose <b>Save Image</b> in the menu that appears.</p>' +
+      '<div class="xp-prev"><img id="xpImg" alt="Your ' + view + ' mosaic" src="' + xp.url + '"></div>' +
+      '<div class="btns"><button type="button" class="btn primary" data-act="xpSave">' + icoDown + 'Save to Photos</button><button type="button" class="btn" data-act="closeSheet">Done</button></div>' +
+      '<div class="meta">Tip: you can also press and hold the picture, then tap Add to Photos.</div>');
+    Sound.play('add');
+  }, 'image/png');
+}
+async function saveMosaic() {
+  try {
+    if (xp.file && navigator.canShare && navigator.canShare({ files: [xp.file] })) { await navigator.share({ files: [xp.file], title: 'Done ' + xp.view }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try {
+    const a = document.createElement('a'); a.href = xp.url; a.download = xp.name; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500); toast('Picture downloaded');
+  } catch (e) { toast('Press and hold the picture to save it'); }
+}
+
+/* ============================================================
+   EVENTS
+   ============================================================ */
+const actions = {
+  tab: el => go(el.dataset.tab),
+  prevDay: () => changeDay(-1),
+  nextDay: () => changeDay(1),
+  today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
+  answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
+  trView: el => { tr.view = el.dataset.v; tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
+  trPrev: () => { tr.anchor = shiftAnchor(tr.view, tr.anchor, -1); renderTrends(); Sound.play('tick'); },
+  trNext: () => { const n = shiftAnchor(tr.view, tr.anchor, 1); if (periodRange(tr.view, tr.anchor).end >= todayKey()) return; tr.anchor = n > todayKey() ? todayKey() : n; renderTrends(); Sound.play('tick'); },
+  openDay: el => { Sound.play('tick'); openDay(el.dataset.day); },
+  qAdd: () => questionSheet(null),
+  qEdit: el => questionSheet(el.dataset.id),
+  qUp: el => moveQ(el.dataset.id, -1),
+  qDown: el => moveQ(el.dataset.id, 1),
+  qRestore: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (q && q.off.length) { q.off[q.off.length - 1].to = todayKey(); save(); Sound.play('add'); renderQuestions(); toast('Question restored'); } },
+  qPurge: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (!q) return;
+    confirmSheet('Delete forever?', '“' + q.text + '” and every answer you ever gave to it will be erased. This can’t be undone.', 'Delete forever', () => {
+      state.questions = state.questions.filter(x => x.id !== q.id); Object.keys(state.days).forEach(k => delete state.days[k].a[q.id]); save(); Sound.play('remove'); renderQuestions(); toast('Deleted');
+    }, true); },
+  theme: el => { state.settings.theme = el.dataset.t; save(); applyTheme(el.dataset.t, true); $$('.theme').forEach(t => t.classList.toggle('on', t === el)); Sound.play('tick'); },
+  weekStart: el => { state.settings.weekStart = Number(el.dataset.v); save(); $('#wkSeg').style.setProperty('--i', state.settings.weekStart); $$('#wkSeg button').forEach(b => b.classList.toggle('on', b === el)); Sound.play('tick'); },
+  export: () => exportBackup(),
+  copyBackup: () => copyBackup(),
+  importFile: () => $('#fileIn').click(),
+  importPaste: () => pasteSheet(),
+  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
+    state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
+  }, true),
+  closeSheet: () => closeSheet(),
+  hxPick: el => { tr.habit = el.dataset.id; Sound.play('tick'); updateExplorer(); },
+  hmToggle: () => { tr.hmAll = !tr.hmAll; Sound.play('tick'); const b = $('#hmBody'); if (b) b.innerHTML = hmBody(tr.dk || deepKeys(tr.view, periodRange(tr.view, tr.anchor))); const c = $('#hmBody') && $('#hmBody').parentElement.querySelector('.cap'); if (c) c.textContent = (tr.hmAll ? 'Every habit' : 'The 10 habits whose results swing most') + ', day by day.'; },
+  xpOpen: () => exportMosaic(tr.view, tr.anchor),
+  xpSave: () => saveMosaic(),
+  openRecap: el => openRecap(el.dataset.v, el.dataset.a),
+  bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
+  rcClose: () => closeRecap(),
+  rcReplay: () => showSlide(0),
+  celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
+  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } }
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
+  const fn = actions[el.dataset.act]; if (fn) fn(el, e);
+  const a = document.activeElement; if (a && a !== el && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !el.contains(a)) a.blur();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
+  if (e.target.id === 'datePick') {
+    const v = e.target.value, t = todayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    viewKey = v > t ? t : v; followToday = viewKey === t; renderCheckin('enter'); Sound.play('tick');
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
+  if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
+});
+document.addEventListener('change', e => { if (e.target.id === 'volSl') Sound.play('yes'); });
+// scroll an element into view inside its own scroll area only (scrollIntoView can also shift the outer app frame)
+function scrollInto(el, where) {
+  const sc = el.closest('.scroll, .sheet'); if (!sc) return;
+  const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
+  const target = where === 'center' ? sc.scrollTop + (a.top - b.top) - (b.height / 2 - a.height / 2) : sc.scrollTop + (a.bottom > b.bottom - 16 ? a.bottom - b.bottom + 24 : 0);
+  sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+}
+document.addEventListener('focusin', e => { if (e.target.id === 'noteTx') setTimeout(() => scrollInto(e.target, 'center'), 380); });
+document.addEventListener('focusout', e => { if (e.target.id === 'noteTx') flushNote(); });
+// tapping empty space closes the keyboard
+document.addEventListener('touchstart', e => { const a = document.activeElement; if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !e.target.closest('textarea,input,button,[data-act],label')) a.blur(); }, { passive: true });
+// keep scroll inside the scroll areas only (stops the whole page rubber-banding)
+document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea, .cel-card')) e.preventDefault(); }, { passive: false });
+['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+
+/* ============================================================
    DEMO DATA (only with ?demo in the URL — never saved)
    ============================================================ */
 function loadDemo() {
@@ -1913,5 +2065,5 @@ if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
+window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
 })();
