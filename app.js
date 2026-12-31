@@ -790,15 +790,16 @@ function renderSettings() {
     '<div class="set-row"><div>Sound effects<small>Soft sounds on answers and page changes</small></div><label class="sw"><input type="checkbox" id="sndSw"' + (s.sound ? ' checked' : '') + '><i></i></label></div>' +
     '<div class="set-row" style="display:block"><div>Volume</div><input type="range" id="volSl" min="0" max="100" value="' + pct(s.volume) + '" aria-label="Volume"></div>' +
     '<div class="set-row"><div>Week starts on</div><div class="seg" id="wkSeg" style="--n:2;--i:' + s.weekStart + ';width:150px"><button type="button" data-act="weekStart" data-v="0" class="' + (s.weekStart === 0 ? 'on' : '') + '">Sun</button><button type="button" data-act="weekStart" data-v="1" class="' + (s.weekStart === 1 ? 'on' : '') + '">Mon</button><i class="seg-ind"></i></div></div></div>';
+  h += lockSection();
   h += '<div class="sect">Backup & restore</div><div class="card"><div class="btns">' +
     '<button type="button" class="btn primary" data-act="export">' + icoUp + 'Export backup file</button>' +
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer and note, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.7</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.8</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.7', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.8', settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -2274,6 +2275,254 @@ async function shareSlide() {
 }
 
 /* ============================================================
+   APP LOCK — PIN + Face ID
+   • Face ID uses the iPhone's built-in passkey system (WebAuthn). The phone itself
+     checks your face; Done only learns "yes" or "no".
+   • The PIN is stored as a salted, slow hash (PBKDF2). The PIN and Face ID setup live
+     only on this phone and are NOT part of backups.
+   • This is a privacy screen, not encryption: the app's data still sits in Safari's
+     storage on the phone. It keeps people out of the app, not out of the device.
+   ============================================================ */
+const LOCK_KEY = 'done.lock.v1';
+const LOCK_DELAYS = [[0, 'Now'], [60, '1 min'], [300, '5 min'], [900, '15 min']];
+const LOCK_FREE = () => ({ enabled: false, pin: null, bio: null, delay: 60, fails: 0, until: 0 });
+const b64u = buf => btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(buf)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+const rndBytes = n => crypto.getRandomValues(new Uint8Array(n));
+
+function loadLock() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+    if (o && o.enabled && o.pin && o.pin.hash && o.pin.salt) return Object.assign(LOCK_FREE(), o);
+  } catch (e) {}
+  return LOCK_FREE();
+}
+let lockCfg = loadLock();
+const saveLock = () => { try { localStorage.setItem(LOCK_KEY, JSON.stringify(lockCfg)); } catch (e) {} };
+const lockEnabled = () => !!(lockCfg.enabled && lockCfg.pin);
+const isLockedNow = () => document.documentElement.classList.contains('locked');
+
+/* ---------- PIN hashing ---------- */
+async function hashPin(pin, saltB64, iter) {
+  if (window.crypto && crypto.subtle) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64u(saltB64), iterations: iter, hash: 'SHA-256' }, key, 256);
+    return b64u(bits);
+  }
+  let a = 5381; const s = pin + saltB64;   // fallback for browsers without WebCrypto
+  for (let r = 0; r < 20000; r++) for (let i = 0; i < s.length; i++) a = (((a << 5) + a) ^ s.charCodeAt(i)) >>> 0;
+  return a.toString(36);
+}
+async function setPin(pin) {
+  const salt = b64u(rndBytes(16)), iter = 120000, hash = await hashPin(pin, salt, iter);
+  lockCfg.pin = { salt, hash, iter, len: pin.length }; lockCfg.enabled = true; lockCfg.fails = 0; lockCfg.until = 0; saveLock();
+}
+// returns { ok } | { again, msg, wait? } | { wait }
+async function tryPin(pin) {
+  const now = Date.now(); if (lockCfg.until > now) return { again: true, wait: lockCfg.until, msg: '' };
+  if ((await hashPin(pin, lockCfg.pin.salt, lockCfg.pin.iter)) === lockCfg.pin.hash) { lockCfg.fails = 0; lockCfg.until = 0; saveLock(); return { ok: true }; }
+  lockCfg.fails++;
+  if (lockCfg.fails % 5 === 0) {   // 5 wrong in a row: wait 30s, then 60s, 2m, 4m... (max 15m)
+    const secs = Math.min(900, 30 * Math.pow(2, lockCfg.fails / 5 - 1)); lockCfg.until = now + secs * 1000; saveLock();
+    return { again: true, msg: 'Too many tries.', wait: lockCfg.until };
+  }
+  saveLock(); const left = 5 - (lockCfg.fails % 5);
+  return { again: true, msg: 'Wrong PIN. ' + left + (left === 1 ? ' try' : ' tries') + ' left.' };
+}
+
+/* ---------- Face ID (WebAuthn platform authenticator) ---------- */
+const Bio = {
+  ok: false, authing: false, grace: 0,
+  async check() { try { this.ok = !!(window.PublicKeyCredential && navigator.credentials && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { this.ok = false; } return this.ok; },
+  async run(fn) { this.authing = true; try { return await fn(); } finally { this.authing = false; this.grace = Date.now() + 2000; } },
+  enroll() {
+    return this.run(async () => {
+      const cred = await navigator.credentials.create({ publicKey: {
+        rp: { name: 'Done', id: location.hostname }, user: { id: rndBytes(16), name: 'done-app', displayName: 'Done' }, challenge: rndBytes(32),
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 60000 } });
+      if (!cred) throw new Error('none'); return b64u(cred.rawId);
+    });
+  },
+  verify() {
+    return this.run(async () => {
+      const a = await navigator.credentials.get({ publicKey: { challenge: rndBytes(32), rpId: location.hostname, userVerification: 'required', timeout: 60000,
+        allowCredentials: [{ type: 'public-key', id: unb64u(lockCfg.bio.id), transports: ['internal'] }] } });
+      if (!a) throw new Error('none'); return true;
+    });
+  }
+};
+const bioErr = e => !e ? 'Face ID didn’t work' : e.name === 'NotAllowedError' ? 'Face ID was cancelled' : e.name === 'SecurityError' ? 'Face ID isn’t available at this web address' : e.name === 'NotSupportedError' ? 'Face ID isn’t supported here' : 'Face ID didn’t work';
+
+/* ---------- the pad (used for unlocking, choosing a PIN and confirming it's you) ---------- */
+const lk = { cfg: null, buf: '', len: 4, busy: false, wait: 0, timer: 0 };
+const icoFace = '<svg viewBox="0 0 24 24"><path d="M4 8V6.5A2.5 2.5 0 016.5 4H8M16 4h1.5A2.5 2.5 0 0120 6.5V8M20 16v1.5a2.5 2.5 0 01-2.5 2.5H16M8 20H6.5A2.5 2.5 0 014 17.5V16"/><path d="M9 9.5v1.2M15 9.5v1.2M12 9.5v3.4h-1.1M9.2 15.4c.8.7 1.7 1 2.8 1s2-.3 2.8-1"/></svg>';
+const icoBack = '<svg viewBox="0 0 24 24"><path d="M21 6H9.2L3.5 12l5.7 6H21a1 1 0 001-1V7a1 1 0 00-1-1z"/><path d="M14 9.8l4 4.4M18 9.8l-4 4.4"/></svg>';
+const lkEl = () => $('#lock');
+
+function lkOpen(cfg) {
+  const ap = $('#app'); if (ap) { ap.scrollLeft = 0; ap.scrollTop = 0; }
+  clearInterval(lk.timer); lk.cfg = cfg; lk.buf = ''; lk.len = cfg.len || 4; lk.busy = false; lk.wait = 0;
+  renderPad();
+  const el = lkEl(); el.classList.remove('cov'); el.classList.add('show');
+  if (cfg.locked) document.documentElement.classList.add('locked');
+  if (cfg.guard && lockCfg.until > Date.now()) startWait(lockCfg.until);
+}
+function lkClose() {
+  clearInterval(lk.timer); lk.cfg = null; lk.buf = ''; lk.wait = 0;
+  lkEl().classList.remove('show', 'cov'); document.documentElement.classList.remove('locked');
+}
+function renderPad() {
+  const c = lk.cfg; if (!c) return;
+  const key = n => '<button type="button" class="lk-k" data-act="lkKey" data-k="' + n + '" aria-label="' + n + '">' + n + '</button>';
+  const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(key).join('') +
+    (c.bio ? '<button type="button" class="lk-k fn" data-act="lkBio" aria-label="Use Face ID">' + icoFace + '</button>' : '<span class="lk-k e"></span>') + key(0) +
+    '<button type="button" class="lk-k fn" data-act="lkDel" aria-label="Delete">' + icoBack + '</button>';
+  lkEl().querySelector('#lockInner').innerHTML =
+    '<div class="lk-top">' + (c.cancellable ? '<button type="button" class="lk-cancel" data-act="lkCancel">Cancel</button>' : '') + '</div>' +
+    '<div class="lk-mid" id="lkMid"><div class="lk-logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="currentColor" opacity=".18"/><path d="M9 16.5l4.6 4.6L23 11.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
+    '<h2 id="lkTitle">' + esc(c.title || '') + '</h2><p id="lkSub">' + esc(c.sub || '') + '</p>' +
+    (c.lenChoice ? '<div class="seg lk-seg" id="lkLen" style="--n:2;--i:' + (lk.len === 6 ? 1 : 0) + '"><button type="button" data-act="lkLen" data-v="4" class="' + (lk.len === 4 ? 'on' : '') + '">4 digits</button><button type="button" data-act="lkLen" data-v="6" class="' + (lk.len === 6 ? 'on' : '') + '">6 digits</button><i class="seg-ind"></i></div>' : '') +
+    '<div class="lk-dots" id="lkDots" role="img" aria-label="PIN entry"></div><div class="lk-msg" id="lkMsg" role="status" aria-live="polite"></div></div>' +
+    '<div class="lk-keys" id="lkKeys">' + keys + '</div>' +
+    '<div class="lk-bot">' + (c.forgot ? '<button type="button" class="lk-link" data-act="lkForgot">Forgot PIN?</button>' : '') + '</div>';
+  paintDots();
+}
+function paintDots() {
+  const d = $('#lkDots'); if (!d) return;
+  d.innerHTML = Array.from({ length: lk.len }, (_, i) => '<i' + (i < lk.buf.length ? ' class="on"' : '') + '></i>').join('');
+}
+function lkMsg(text, bad) { const m = $('#lkMsg'); if (m) { m.textContent = text || ''; m.classList.toggle('bad', !!bad); } }
+function lkShake() { const d = $('#lkDots'); if (!d) return; d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+function startWait(until) {
+  clearInterval(lk.timer); lk.wait = until;
+  const tick = () => {
+    const s = Math.ceil((lk.wait - Date.now()) / 1000), keys = $('#lkKeys');
+    if (s <= 0) { clearInterval(lk.timer); lk.wait = 0; if (keys) keys.classList.remove('off'); lkMsg(''); return; }
+    if (keys) keys.classList.add('off'); lkMsg('Too many tries. Wait ' + Math.floor(s / 60) + ':' + pad(s % 60) + '.', true);
+  };
+  tick(); lk.timer = setInterval(tick, 500);
+}
+function lkKey(d) {
+  if (!lk.cfg || lk.busy || lk.wait || lk.buf.length >= lk.len) return;
+  lk.buf += d; Sound.play('tick'); paintDots(); lkMsg('');
+  if (lk.buf.length === lk.len) { lk.busy = true; setTimeout(lkSubmit, 130); }
+}
+function lkDel() { if (!lk.cfg || lk.busy || !lk.buf) return; lk.buf = lk.buf.slice(0, -1); paintDots(); }
+async function lkSucceed() {
+  lk.busy = true; const d = $('#lkDots'); if (d) { d.classList.add('ok'); $$('i', d).forEach(i => i.classList.add('on')); }
+  Sound.play('yes'); const done = lk.cfg && lk.cfg.onDone;
+  setTimeout(() => { lkClose(); if (done) done(); }, 220);
+}
+async function lkSubmit() {
+  const c = lk.cfg, pin = lk.buf; if (!c) return;
+  let r; try { r = await c.onPin(pin); } catch (e) { r = { again: true, msg: 'Something went wrong. Try again.' }; }
+  if (!lk.cfg) return;
+  if (r && r.ok) return lkSucceed();
+  if (r && r.next) {   // multi-step (choose, then confirm)
+    Object.assign(c, r.next); if (r.next.len) lk.len = r.next.len; lk.buf = ''; lk.busy = false; renderPad();
+    const mid = $('#lkMid'); if (mid) { mid.classList.remove('step'); void mid.offsetWidth; mid.classList.add('step'); }
+    if (r.msg) { lkMsg(r.msg, true); Sound.play('no'); } return;
+  }
+  Sound.play('no'); lkShake(); lk.buf = ''; lk.busy = false; setTimeout(paintDots, 360);
+  if (r && r.wait) startWait(r.wait); if (r && r.msg) lkMsg(r.msg, true);
+}
+async function lkBio(silent) {
+  const c = lk.cfg; if (!c || !c.bio || lk.busy || lk.wait || Bio.authing) return;
+  lk.busy = true;
+  try { await c.onBio(); lk.busy = false; return lkSucceed(); }
+  catch (e) { lk.busy = false; if (!silent) lkMsg(bioErr(e), true); }
+}
+function lkForgot() {
+  lk.busy = true;
+  lkEl().querySelector('#lockInner').innerHTML = '<div class="lk-top"></div><div class="lk-mid"><div class="lk-logo warn"><svg viewBox="0 0 24 24"><path d="M12 3.5l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/></svg></div><h2>Forgot your PIN?</h2>' +
+    '<p class="lk-long">If Face ID isn’t working either, the only way back in is to <b>erase Done’s data on this phone</b> and start fresh. You can restore from your latest backup afterwards (Settings → Import).</p></div>' +
+    '<div class="lk-bot wide"><button type="button" class="btn danger" data-act="lkWipe">Erase everything and reset</button><button type="button" class="btn" data-act="lkForgotBack">Back</button></div>';
+}
+function lkForgotBack() { lk.busy = false; renderPad(); if (lockCfg.until > Date.now()) startWait(lockCfg.until); }
+function lkWipe() {
+  try { localStorage.removeItem(STORE); localStorage.removeItem(LOCK_KEY); } catch (e) {}
+  persist = false; location.reload();
+}
+
+/* ---------- lifecycle: lock on open, cover when leaving, lock after the chosen delay ---------- */
+const lockSt = { hiddenAt: 0 };
+function openUnlockPad() {
+  lkOpen({ locked: true, guard: true, forgot: true, len: lockCfg.pin.len, bio: !!lockCfg.bio, title: 'Done is locked', sub: lockCfg.bio ? 'Use Face ID or enter your PIN' : 'Enter your PIN',
+    onPin: pin => tryPin(pin), onBio: () => Bio.verify(), onDone: () => { lockSt.hiddenAt = 0; } });
+  if (lockCfg.bio) setTimeout(() => { if (lk.cfg && lk.cfg.locked && !lk.busy && !document.hidden) lkBio(true); }, 500);   // Face ID pops up by itself when iOS allows it
+}
+function lockApp() {
+  if (!lockEnabled()) return;
+  try { if (rc.open) closeRecap(); } catch (e) {} try { closeCel(); } catch (e) {} try { closeSheet(); } catch (e) {}
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  openUnlockPad();
+}
+function lockInit() {
+  if (!lockEnabled()) { lkClose(); return; }
+  openUnlockPad(); Bio.check().then(() => { if (tab === 'settings') renderSettings(); });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!lockEnabled()) return;
+  if (document.hidden) {
+    if (Bio.authing || Date.now() < Bio.grace || isLockedNow()) return;
+    lockSt.hiddenAt = Date.now(); lkEl().classList.add('show', 'cov');   // privacy cover for the app switcher
+  } else {
+    if (!lockSt.hiddenAt) return;
+    const away = (Date.now() - lockSt.hiddenAt) / 1000; lockSt.hiddenAt = 0;
+    if (isLockedNow()) return;
+    if (away >= lockCfg.delay) lockApp();
+    else { lkEl().classList.remove('cov'); if (!lk.cfg) lkEl().classList.remove('show'); }
+  }
+});
+window.addEventListener('pagehide', () => { if (lockEnabled() && !isLockedNow() && !Bio.authing) lkEl().classList.add('show', 'cov'); });
+window.addEventListener('pageshow', e => { if (e.persisted && lockEnabled() && !isLockedNow()) lockApp(); });
+
+/* ---------- settings: turn on / off, Face ID, delay, change PIN ---------- */
+function verifyOwner(title) {
+  return new Promise(res => {
+    let fin = false; const f = v => { if (!fin) { fin = true; res(v); } };
+    lkOpen({ guard: true, cancellable: true, len: lockCfg.pin.len, bio: !!lockCfg.bio, title: title || 'Enter your PIN', sub: 'Confirm it’s you.',
+      onPin: pin => tryPin(pin), onBio: () => Bio.verify(), onDone: () => f(true), onCancel: () => f(false) });
+  });
+}
+function startLockSetup(changing) {
+  let first = null;
+  lkOpen({ cancellable: true, lenChoice: true, len: 4, title: changing ? 'Choose a new PIN' : 'Choose a PIN', sub: 'You’ll use it to unlock Done.',
+    onPin: async pin => {
+      if (first === null) { first = pin; return { next: { title: 'Confirm your PIN', sub: 'Enter it once more.', lenChoice: false } }; }
+      if (pin !== first) { first = null; return { next: { title: changing ? 'Choose a new PIN' : 'Choose a PIN', sub: 'You’ll use it to unlock Done.', lenChoice: true }, msg: 'Those didn’t match. Try again.' }; }
+      await setPin(pin); return { ok: true };
+    },
+    onDone: () => {
+      toast(changing ? 'PIN changed' : 'Lock is on'); renderSettings();
+      Bio.check().then(ok => { if (!changing && ok && !lockCfg.bio) confirmSheet('Use Face ID too?', 'Unlock Done with a glance. Your PIN still works as a backup.', 'Turn on Face ID', () => enableBio(), false); });
+    },
+    onCancel: () => renderSettings() });
+}
+async function enableBio() {
+  try { const id = await Bio.enroll(); lockCfg.bio = { id }; saveLock(); Sound.play('add'); toast('Face ID is on'); }
+  catch (e) { toast(bioErr(e)); }
+  renderSettings();
+}
+function disableLock() { lockCfg = LOCK_FREE(); try { localStorage.removeItem(LOCK_KEY); } catch (e) {} toast('Lock is off'); Sound.play('remove'); renderSettings(); }
+function lockSection() {
+  const on = lockEnabled();
+  let h = '<div class="sect">App lock</div><div class="card"><div class="set-row"><div>Lock Done<small>Ask for a PIN' + (Bio.ok ? ' or Face ID' : '') + ' when you open the app</small></div><label class="sw"><input type="checkbox" id="lockSw"' + (on ? ' checked' : '') + '><i></i></label></div>';
+  if (on) {
+    h += '<div class="set-row"><div>Face ID<small>' + (Bio.ok ? 'Unlock with a glance' : 'Not available on this device or web address') + '</small></div><label class="sw"><input type="checkbox" id="bioSw"' + (lockCfg.bio ? ' checked' : '') + (Bio.ok ? '' : ' disabled') + '><i></i></label></div>' +
+      '<div class="set-row" style="display:block"><div>Lock after leaving<small>How long Done can be in the background before it locks</small></div><div class="seg" id="lkDelay" style="--n:4;--i:' + Math.max(0, LOCK_DELAYS.findIndex(d => d[0] === lockCfg.delay)) + ';margin-top:10px">' +
+      LOCK_DELAYS.map(d => '<button type="button" data-act="lockDelay" data-v="' + d[0] + '" class="' + (d[0] === lockCfg.delay ? 'on' : '') + '">' + d[1] + '</button>').join('') + '<i class="seg-ind"></i></div></div>' +
+      '<div class="btns two" style="margin-top:6px"><button type="button" class="btn" data-act="lockChange">Change PIN</button><button type="button" class="btn" data-act="lockNow">Lock now</button></div>';
+  }
+  return h + '<div class="meta">This keeps people out of the app when your phone is unlocked and in someone else’s hands. Your data still lives in Safari on this phone, so it isn’t encrypted. Your PIN and Face ID setup stay on this phone and aren’t included in backups. If you forget your PIN and Face ID stops working, the only fix is erasing the app’s data, so keep a recent backup.</div></div>';
+}
+document.addEventListener('change', e => {
+  if (e.target.id === 'lockSw') { if (e.target.checked) startLockSetup(false); else verifyOwner('Turn off lock').then(ok => { if (ok) disableLock(); else renderSettings(); }); }
+  if (e.target.id === 'bioSw') { if (e.target.checked) enableBio(); else { lockCfg.bio = null; saveLock(); toast('Face ID is off'); renderSettings(); } }
+});
+
+/* ============================================================
    EVENTS
    ============================================================ */
 const actions = {
@@ -2310,6 +2559,17 @@ const actions = {
   xpOpen: () => exportMosaic(tr.view, tr.anchor),
   xpSave: () => savePhoto(),
   rcShare: () => shareSlide(),
+  lkKey: el => lkKey(el.dataset.k),
+  lkDel: () => lkDel(),
+  lkBio: () => lkBio(false),
+  lkCancel: () => { const c = lk.cfg; lkClose(); if (c && c.onCancel) c.onCancel(); },
+  lkLen: el => { if (!lk.cfg || !lk.cfg.lenChoice || lk.busy) return; lk.len = lk.cfg.len = Number(el.dataset.v); lk.buf = ''; $$('#lkLen button').forEach(b => b.classList.toggle('on', b === el)); $('#lkLen').style.setProperty('--i', lk.len === 6 ? 1 : 0); paintDots(); Sound.play('tick'); },
+  lkForgot: () => lkForgot(),
+  lkForgotBack: () => lkForgotBack(),
+  lkWipe: () => lkWipe(),
+  lockDelay: el => { lockCfg.delay = Number(el.dataset.v); saveLock(); $$('#lkDelay button').forEach(b => b.classList.toggle('on', b === el)); $('#lkDelay').style.setProperty('--i', LOCK_DELAYS.findIndex(d => d[0] === lockCfg.delay)); Sound.play('tick'); },
+  lockChange: () => verifyOwner('Enter your current PIN').then(ok => { if (ok) startLockSetup(true); }),
+  lockNow: () => { Sound.play('tick'); lockApp(); },
   openRecap: el => openRecap(el.dataset.v, el.dataset.a),
   bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
   rcClose: () => closeRecap(),
@@ -2384,6 +2644,7 @@ const newQs = migrateSeed(state); save();
 if (!state.milestones) { state.milestones = evalMilestones(); save(); }
 applyTheme(state.settings.theme, false);
 applyOrientation();
+lockInit();
 $('#page-checkin').classList.add('active');
 setTabIndicator();
 renderCheckin('enter');
@@ -2391,5 +2652,5 @@ if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr, rc, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
+window.__done = { lock: { cfg: () => lockCfg, st: lockSt, Bio, lk, lockApp, tryPin }, go, openDay, state: () => state, tr, rc, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
 })();
