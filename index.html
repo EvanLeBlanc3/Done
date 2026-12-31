@@ -10,7 +10,6 @@
 <meta name="format-detection" content="telephone=no">
 <meta name="theme-color" content="#1b2250" id="themeColor">
 <title>Done</title>
-<script>try{var c=JSON.parse(localStorage.getItem("done.lock.v1")||"null");if(c&&c.enabled&&c.pin)document.documentElement.classList.add("locked")}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -104,7 +103,6 @@
   <div id="celebrate" role="dialog" aria-modal="true"></div>
   <div id="recap" role="dialog" aria-modal="true" aria-label="Recap"></div>
   <div id="toast" role="status"></div>
-  <div id="lock" role="dialog" aria-modal="true" aria-label="Done lock"><div class="lk-cover" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="currentColor" opacity=".18"/><path d="M9 16.5l4.6 4.6L23 11.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Done</span></div><div id="lockInner"></div></div>
   <input type="file" id="fileIn" accept=".json,application/json,text/plain" hidden>
 </div>
 <script src="app.js"></script>

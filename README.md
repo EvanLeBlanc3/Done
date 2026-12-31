@@ -1,4 +1,4 @@
-# Done (v1.8)
+# Done (v1.7)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -17,7 +17,6 @@ Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
 ## What's new
-- v1.8: App lock. Settings -> App lock: PIN (4 or 6 digits) with optional Face ID, privacy cover when you leave the app, lock-after delay, wrong-PIN lockouts. The PIN and Face ID setup stay on the phone and are not in backups.
 - v1.7: "Skip" answer for questions that don't apply today. Save any recap slide as a picture (camera button in the recap player).
 - v1.6: Save your week, month or year mosaic as a photo. 4 new starter questions.
 - v1.5: deeper Trends, 15+ new recap segments, restore folds in newer starter questions.
