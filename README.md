@@ -1,4 +1,4 @@
-# Done (v1.9)
+# Done (v2.0)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -17,12 +17,8 @@ Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
 ## What's new
-- v1.9: The app lock from v1.8 was removed. Trends has a "Back to today" button in the header that jumps back to the current week/month/year.
-- v1.8: App lock. Settings -> App lock: PIN (4 or 6 digits) with optional Face ID, privacy cover when you leave the app, lock-after delay, wrong-PIN lockouts. The PIN and Face ID setup stay on the phone and are not in backups.
-- v1.7: "Skip" answer for questions that don't apply today. Save any recap slide as a picture (camera button in the recap player).
-- v1.6: Save your week, month or year mosaic as a photo. 4 new starter questions.
-- v1.5: deeper Trends, 15+ new recap segments, restore folds in newer starter questions.
-- v1.4: dream + order-food-out questions
-- v1.3: laugh, cry, see a friend in person
-- v1.2: centered checkmark; 13 new starter questions
-- v1.1: milestone celebrations + trophy case, daily notes, week/month/year recaps
+- v2.0: Mood and energy ratings (Check-In, Trends, recaps). Speed tools: unanswered-only filter, jump to next unanswered, skip the rest. Backup reminder (with an on/off switch in Settings). Memories ("a year ago today") and notes search with mood filters.
+- v1.9: Back to today button on Trends. App lock removed.
+- v1.7: Skip answer; save any recap slide as a picture.
+- v1.6: Save week/month/year mosaic as a photo.
+- v1.5 and earlier: recaps, trophies, notes, deep-dive Trends, themes, backup/restore.

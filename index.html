@@ -28,9 +28,12 @@
             <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="9" fill="rgba(255,255,255,.18)"/><path d="M9 16.5l4.6 4.6L23 11.6" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>Done</span>
           </div>
-          <div class="ring" id="ring" aria-live="polite">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rt" cx="24" cy="24" r="20"/><circle class="rp" id="ringArc" cx="24" cy="24" r="20"/></svg>
-            <span id="ringTxt">0/0</span>
+          <div class="hdr-right">
+            <button type="button" class="nav-btn" data-act="searchOpen" aria-label="Search your notes"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+            <div class="ring" id="ring" aria-live="polite">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rt" cx="24" cy="24" r="20"/><circle class="rp" id="ringArc" cx="24" cy="24" r="20"/></svg>
+              <span id="ringTxt">0/0</span>
+            </div>
           </div>
         </div>
         <div class="datebar">
@@ -45,10 +48,15 @@
       </header>
       <div class="scroll" id="checkinScroll">
         <div id="qbanner"></div>
+        <div id="qbackup"></div>
+        <div id="qmem"></div>
+        <div id="qtools"></div>
         <div id="qlist"></div>
         <div id="qnote"></div>
+        <div id="qmood"></div>
         <div id="qfoot"></div>
       </div>
+      <button type="button" class="jump" id="jump" data-act="jumpNext" aria-label="Jump to the next unanswered question"></button>
     </section>
 
     <!-- ============ TRENDS ============ -->
@@ -100,6 +108,7 @@
   </nav>
 
   <div id="sheets" aria-live="polite"></div>
+  <div id="find" role="dialog" aria-modal="true" aria-label="Search your notes"></div>
   <div id="celebrate" role="dialog" aria-modal="true"></div>
   <div id="recap" role="dialog" aria-modal="true" aria-label="Recap"></div>
   <div id="toast" role="status"></div>
