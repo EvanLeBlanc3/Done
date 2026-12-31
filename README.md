@@ -1,4 +1,4 @@
-# Done (v1.2)
+# Done (v1.5)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -16,11 +16,9 @@ Upload the new files over the old ones, then fully close and reopen the app (swi
 Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
-## New in v1.1
-- Milestone celebrations + a Trophy case at the bottom of Trends
-- Optional note for every day (bottom of the Check-In list)
-- Week / Month / Year in Review recaps (Trends tab, plus a banner on Check-In when a new one is ready)
-
-## New in v1.2
-- Fixed the off-center checkmark in the top-right progress circle
-- 13 new starter questions (existing installs get them automatically, starting today; past days are unchanged)
+## What's new
+- v1.5: deeper Trends (habit explorer, areas of life, keystone habits, weekday heatmap, bounce-back, check-in ritual and more), 15+ new recap segments, and restore now folds in newer starter questions
+- v1.4: 2 new starter questions (dream, order food out)
+- v1.3: 3 new starter questions (laugh, cry, see a friend in person)
+- v1.2: centered the checkmark in the progress circle; 13 new starter questions
+- v1.1: milestone celebrations + trophy case, daily notes, week/month/year recaps

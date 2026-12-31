@@ -51,6 +51,7 @@ const THEMES = [
    good: 1 = "Yes" is the win, 0 = "No" is the win                */
 const SEED = [
   ['sleep',    'Did you get 7–9 hours of sleep last night?', 1],
+  ['dream',    'Did you dream last night?', 1],
   ['bed',      'Did you make your bed?', 1],
   ['teeth_am', 'Did you brush your teeth this morning?', 1],
   ['vitamins', 'Did you take your vitamins?', 1],
@@ -70,11 +71,13 @@ const SEED = [
   ['newthing', 'Did you try something new?', 1],
   ['artist',   'Did you discover a new artist?', 1],
   ['joy',      'Did you do something purely for the joy of it?', 1],
+  ['laugh',    'Did you laugh?', 1],
   ['compliment','Did you compliment someone?', 1],
   ['kind',     'Did you do something kind for someone besides a compliment?', 1],
   ['dinner',   'Did you eat dinner?', 1],
   ['junk',     'Did you eat junk food?', 0],
   ['processed','Did you eat processed food?', 0],
+  ['orderout', 'Did you order food out?', 0],
   ['drink',    'Did you drink alcohol?', 0],
   ['smoke',    'Did you smoke anything?', 0],
   ['water',    'Did you drink 3 liters of water?', 1],
@@ -85,6 +88,8 @@ const SEED = [
   ['dad',      'Did you call Dad?', 1],
   ['sibs',     'Did you call your siblings?', 1],
   ['friend',   'Did you talk to a friend?', 1],
+  ['seefriend','Did you see a friend in person?', 1],
+  ['cry',      'Did you cry?', 1],
   ['journal',  'Did you journal?', 1],
   ['screens',  'Did you put screens away an hour before bed?', 1],
   ['teeth_pm', 'Did you brush your teeth tonight?', 1],
@@ -92,7 +97,12 @@ const SEED = [
 ];
 // the original 26 ids, in their v1.0 order (their colors are fixed by this order)
 const ORIG = ['sleep','bed','teeth_am','vitamins','creatine','breakfast','walk','lunch','veg','protein','outside','skill','read','photo','write','joy','dinner','junk','processed','water','mom','dad','sibs','journal','teeth_pm','bed10'];
-const SEED_VERSION = 2;
+const SEED_VERSION = 4;
+const V2_IDS = ['workout','abs','newthing','artist','compliment','kind','drink','smoke','buy','doom','game','friend','screens'];
+const V3_IDS = ['laugh','seefriend','cry'];
+const V4_IDS = ['dream','orderout'];
+// only used to read older backups that predate seedSeen; any starter question added in the future counts as new (99)
+const rowVersion = id => ORIG.includes(id) ? 1 : V2_IDS.includes(id) ? 2 : V3_IDS.includes(id) ? 3 : V4_IDS.includes(id) ? 4 : 99;
 function hueOf(hex) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
   if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360;
@@ -114,28 +124,31 @@ const seedQuestions = () => {
     return { id: s[0], text: s[1], good: s[2], color, addedOn: '2000-01-01', off: [] };
   });
 };
-// existing installs: slip the newer starter questions into the right spots, starting today
+// Any starter question this install has never seen is slipped into its place (starting today).
+// Questions the user deleted forever stay deleted, because their ids are remembered in seedSeen.
 function migrateSeed(st) {
-  if ((st.seedV || 1) >= SEED_VERSION) return 0;
+  const ver = st.seedV || 1;
+  const seen = new Set(Array.isArray(st.seedSeen) ? st.seedSeen : SEED.filter(r => rowVersion(r[0]) <= ver).map(r => r[0]));
   const have = new Set(st.questions.map(q => q.id)), used = st.questions.map(q => q.color), today = todayKey(); let added = 0;
   SEED.forEach((row, i) => {
-    if (ORIG.includes(row[0]) || have.has(row[0])) return;
+    if (seen.has(row[0]) || have.has(row[0])) return;
     let idx = st.questions.length;
     for (let j = i - 1; j >= 0; j--) { const k = st.questions.findIndex(q => q.id === SEED[j][0]); if (k >= 0) { idx = k + 1; break; } }
     const color = pickColor(used); used.push(color);
     st.questions.splice(idx, 0, { id: row[0], text: row[1], good: row[2], color, addedOn: today, off: [] });
     have.add(row[0]); added++;
   });
-  st.seedV = SEED_VERSION; return added;
+  st.seedSeen = SEED.map(r => r[0]); st.seedV = SEED_VERSION;
+  return added;
 }
 
 /* ---------- state & storage ---------- */
 const STORE = 'done.app.v1';
 let persist = true;
-const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
+const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
 
 function normalize(s) {
-  const out = { v: 1, seedV: Number(s && s.seedV) || 1, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
+  const out = { v: 1, seedV: Number(s && s.seedV) || 1, seedSeen: Array.isArray(s && s.seedSeen) ? s.seedSeen.map(String) : null, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
   qs.forEach((q, i) => {
     if (!q || !q.id || !q.text) return;
@@ -470,29 +483,6 @@ function habitRates(keys) {
   return Object.values(m).map(o => ({ q: o.q, a: o.a, w: o.w, rate: o.w / o.a }));
 }
 
-function lineChart(pts, labels) {
-  const W = 340, H = 128, pl = 30, pr = 8, pt = 10, pb = 22, n = pts.length;
-  const x = i => pl + (n === 1 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
-  const y = v => pt + (1 - v) * (H - pt - pb);
-  let g = '';
-  [0, .5, 1].forEach(v => { g += '<line class="grid" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="' + (pl - 6) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + pct(v) + '</text>'; });
-  let paths = '', areas = '', dots = '', seg = [];
-  const flush = () => {
-    if (!seg.length) return;
-    let dd = 'M' + x(seg[0]) + ' ' + y(pts[seg[0]]);
-    for (let j = 1; j < seg.length; j++) { const a = seg[j - 1], b = seg[j], mx = (x(a) + x(b)) / 2; dd += ' C' + mx + ' ' + y(pts[a]) + ' ' + mx + ' ' + y(pts[b]) + ' ' + x(b) + ' ' + y(pts[b]); }
-    if (seg.length > 1) {
-      paths += '<path class="ln" d="' + dd + '"/>';
-      areas += '<path d="' + dd + ' L' + x(seg[seg.length - 1]) + ' ' + (H - pb) + ' L' + x(seg[0]) + ' ' + (H - pb) + 'Z" fill="url(#ga)"/>';
-    }
-    seg = [];
-  };
-  pts.forEach((v, i) => { if (v == null) flush(); else seg.push(i); }); flush();
-  pts.forEach((v, i) => { if (v != null && n <= 31) dots += '<circle class="dot" cx="' + x(i) + '" cy="' + y(v) + '" r="' + (n > 12 ? 2.4 : 4) + '"/>'; });
-  let lb = ''; labels.forEach((t, i) => { if (t) lb += '<text x="' + x(i) + '" y="' + (H - 5) + '" text-anchor="middle">' + t + '</text>'; });
-  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Score trend"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>' + g + areas + paths + dots + lb + '</svg>';
-}
-
 function renderTrends(keepScroll) {
   const el = $('#trendsScroll'), today = todayKey(), view = tr.view, r = periodRange(view, tr.anchor);
   const keys = rangeKeys(r.start, r.end), elapsed = keys.filter(k => k <= today);
@@ -584,7 +574,8 @@ function renderTrends(keepScroll) {
     });
   }
   if (pts.some(v => v != null)) {
-    h += '<div class="card"><h3>Score trend</h3><div class="cap">How many habits you won each ' + (view === 'year' ? 'month (average)' : 'day') + '.</div>' + lineChart(pts, labs) + '</div>';
+    const showAvg = view === 'month' && pts.filter(x => x != null).length >= 10;
+    h += '<div class="card"><h3>Score trend</h3><div class="cap">How many habits you won each ' + (view === 'year' ? 'month (average)' : 'day') + '.' + (showAvg ? ' The dashed line is your 7-day average.' : '') + '</div>' + lineChart(pts, labs, showAvg) + '</div>';
   }
 
   // --- Habit board ---
@@ -600,6 +591,8 @@ function renderTrends(keepScroll) {
     h += '</div>';
   }
 
+  h += explorerCard(elapsed);
+
   // --- Hot streaks (all-time) ---
   const hs = habitStreaks();
   const hot = hs.filter(s => s.cur >= 2).sort((a, b) => b.cur - a.cur).slice(0, 8);
@@ -610,8 +603,6 @@ function renderTrends(keepScroll) {
     if (rec) h += '<div class="meta">Record: <b style="color:var(--text)">' + esc(labelOf(rec.q)) + '</b> — ' + rec.best + ' days in a row.</div>';
     h += '</div>';
   }
-
-  h += trophyCard(sc);
 
   // --- Power day (weekday averages, all-time) ---
   if (totalDataDays >= 5) {
@@ -649,16 +640,19 @@ function renderTrends(keepScroll) {
         '<div class="arrow">You win it <span class="pc">' + pct(d.p1) + '%</span> of the time then, versus ' + pct(d.p0) + '% when you miss the first.</div></div>').join('') + '</div>';
   }
 
+  h += deepDives(view, r, elapsed);
+  h += trophyCard(sc);
+
   el.innerHTML = h;
   el.classList.remove('fade-in'); void el.offsetWidth; el.classList.add('fade-in');
   $$('#trendsScroll > *').forEach((c, i) => c.style.setProperty('--i', Math.min(i, 8)));
   if (keepScroll !== true) el.scrollTop = 0;
 }
 
-function dominoes() {
+function dominoes(keys) {
   const qs = state.questions.filter(isActive), rows = [];
-  Object.keys(state.days).forEach(k => {
-    const rec = state.days[k]; if (!Object.keys(rec.a).length) return;
+  (keys || Object.keys(state.days)).forEach(k => {
+    const rec = state.days[k]; if (!rec || !Object.keys(rec.a).length) return;
     const m = {}; qs.forEach(q => { if (!applies(q, k)) return; const v = rec.a[q.id]; if (v === 1 || v === 0) m[q.id] = v === q.good ? 1 : 0; });
     rows.push(m);
   });
@@ -785,11 +779,11 @@ function renderSettings() {
     '<button type="button" class="btn primary" data-act="export">' + icoUp + 'Export backup file</button>' +
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
-    '<div class="meta">' + bk + ' Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.2</div>';
+    '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer and note, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.5</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.5', settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -817,13 +811,15 @@ function parseBackup(text) {
 }
 function offerImport(text) {
   let inc; try { inc = parseBackup(text); } catch (e) { toast(e.message); return; }
-  const n = Object.keys(inc.days).length;
-  const sheet = openSheet('<h2>Import this backup?</h2><p class="sub">It contains <b>' + inc.questions.length + ' questions</b> and <b>' + n + ' day' + (n === 1 ? '' : 's') + '</b> of check-ins.</p>' +
+  const n = Object.keys(inc.days).length, customQs = inc.questions.filter(q => !SEED.some(r => r[0] === q.id)).length;
+  const sheet = openSheet('<h2>Import this backup?</h2><p class="sub">It contains <b>' + inc.questions.length + ' questions</b>' + (customQs ? ' (' + customQs + ' of your own)' : '') + ' and <b>' + n + ' day' + (n === 1 ? '' : 's') + '</b> of check-ins.</p>' +
     '<div class="btns"><button type="button" class="btn primary" id="imRep">Replace everything on this phone</button><button type="button" class="btn" id="imMerge">Merge with what’s here</button><button type="button" class="btn" data-act="closeSheet">Cancel</button></div>' +
     '<div class="meta">Merge keeps both sets of days; if the same answer exists in both, the backup wins.</div>');
   $('#imRep', sheet).addEventListener('click', () => { state = inc; afterImport('Backup restored'); });
   $('#imMerge', sheet).addEventListener('click', () => {
-    inc.questions.forEach(q => { const i = state.questions.findIndex(x => x.id === q.id); if (i >= 0) state.questions[i] = q; else state.questions.push(q); });
+    let prev = -1;   // keep the backup's order: new questions go right after the one before them
+    inc.questions.forEach(q => { const i = state.questions.findIndex(x => x.id === q.id); if (i >= 0) { state.questions[i] = q; prev = i; } else { state.questions.splice(prev + 1, 0, q); prev++; } });
+    state.seedSeen = Array.from(new Set([].concat(state.seedSeen || [], inc.seedSeen || [])));
     Object.keys(inc.days).forEach(k => { const l = state.days[k] || (state.days[k] = { a: {}, done: null }); Object.assign(l.a, inc.days[k].a); l.done = inc.days[k].done || l.done; if (inc.days[k].note) l.note = inc.days[k].note; });
     state.milestones = Object.assign({}, state.milestones || {}, inc.milestones || {}); Object.assign(state.recapSeen, inc.recapSeen || {});
     afterImport('Backup merged');
@@ -831,7 +827,8 @@ function offerImport(text) {
 }
 function afterImport(msg) {
   if (!state.milestones) state.milestones = {};
-  migrateSeed(state);
+  const added = migrateSeed(state);
+  if (added) msg += ' · ' + added + ' new starter question' + (added === 1 ? '' : 's') + ' added';
   checkMilestones(false); save(); flush(); closeSheet(); applyTheme(state.settings.theme, true);
   Sound.play('add'); toast(msg); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); renderQuestions();
 }
@@ -843,77 +840,6 @@ $('#fileIn').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
   const rd = new FileReader(); rd.onload = () => offerImport(String(rd.result)); rd.onerror = () => toast('Couldn’t read that file'); rd.readAsText(f);
 });
-
-/* ============================================================
-   EVENTS
-   ============================================================ */
-const actions = {
-  tab: el => go(el.dataset.tab),
-  prevDay: () => changeDay(-1),
-  nextDay: () => changeDay(1),
-  today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
-  answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
-  trView: el => { tr.view = el.dataset.v; tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
-  trPrev: () => { tr.anchor = shiftAnchor(tr.view, tr.anchor, -1); renderTrends(); Sound.play('tick'); },
-  trNext: () => { const n = shiftAnchor(tr.view, tr.anchor, 1); if (periodRange(tr.view, tr.anchor).end >= todayKey()) return; tr.anchor = n > todayKey() ? todayKey() : n; renderTrends(); Sound.play('tick'); },
-  openDay: el => { Sound.play('tick'); openDay(el.dataset.day); },
-  qAdd: () => questionSheet(null),
-  qEdit: el => questionSheet(el.dataset.id),
-  qUp: el => moveQ(el.dataset.id, -1),
-  qDown: el => moveQ(el.dataset.id, 1),
-  qRestore: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (q && q.off.length) { q.off[q.off.length - 1].to = todayKey(); save(); Sound.play('add'); renderQuestions(); toast('Question restored'); } },
-  qPurge: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (!q) return;
-    confirmSheet('Delete forever?', '“' + q.text + '” and every answer you ever gave to it will be erased. This can’t be undone.', 'Delete forever', () => {
-      state.questions = state.questions.filter(x => x.id !== q.id); Object.keys(state.days).forEach(k => delete state.days[k].a[q.id]); save(); Sound.play('remove'); renderQuestions(); toast('Deleted');
-    }, true); },
-  theme: el => { state.settings.theme = el.dataset.t; save(); applyTheme(el.dataset.t, true); $$('.theme').forEach(t => t.classList.toggle('on', t === el)); Sound.play('tick'); },
-  weekStart: el => { state.settings.weekStart = Number(el.dataset.v); save(); $('#wkSeg').style.setProperty('--i', state.settings.weekStart); $$('#wkSeg button').forEach(b => b.classList.toggle('on', b === el)); Sound.play('tick'); },
-  export: () => exportBackup(),
-  copyBackup: () => copyBackup(),
-  importFile: () => $('#fileIn').click(),
-  importPaste: () => pasteSheet(),
-  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
-    state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
-  }, true),
-  closeSheet: () => closeSheet(),
-  openRecap: el => openRecap(el.dataset.v, el.dataset.a),
-  bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
-  rcClose: () => closeRecap(),
-  rcReplay: () => showSlide(0),
-  celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
-  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } }
-};
-document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
-  const fn = actions[el.dataset.act]; if (fn) fn(el, e);
-  const a = document.activeElement; if (a && a !== el && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !el.contains(a)) a.blur();
-});
-document.addEventListener('change', e => {
-  if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
-  if (e.target.id === 'datePick') {
-    const v = e.target.value, t = todayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-    viewKey = v > t ? t : v; followToday = viewKey === t; renderCheckin('enter'); Sound.play('tick');
-  }
-});
-document.addEventListener('input', e => {
-  if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
-  if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
-});
-document.addEventListener('change', e => { if (e.target.id === 'volSl') Sound.play('yes'); });
-// scroll an element into view inside its own scroll area only (scrollIntoView can also shift the outer app frame)
-function scrollInto(el, where) {
-  const sc = el.closest('.scroll, .sheet'); if (!sc) return;
-  const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
-  const target = where === 'center' ? sc.scrollTop + (a.top - b.top) - (b.height / 2 - a.height / 2) : sc.scrollTop + (a.bottom > b.bottom - 16 ? a.bottom - b.bottom + 24 : 0);
-  sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-}
-document.addEventListener('focusin', e => { if (e.target.id === 'noteTx') setTimeout(() => scrollInto(e.target, 'center'), 380); });
-document.addEventListener('focusout', e => { if (e.target.id === 'noteTx') flushNote(); });
-// tapping empty space closes the keyboard
-document.addEventListener('touchstart', e => { const a = document.activeElement; if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !e.target.closest('textarea,input,button,[data-act],label')) a.blur(); }, { passive: true });
-// keep scroll inside the scroll areas only (stops the whole page rubber-banding)
-document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea, .cel-card')) e.preventDefault(); }, { passive: false });
-['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
 
 /* ============================================================
    SHARED SMALL HELPERS (notes, dates, colors)
@@ -1170,7 +1096,7 @@ function buildRecap(view, anchor) {
   R.trophies = Object.keys(state.milestones || {}).filter(id => state.milestones[id] >= r.start && state.milestones[id] <= r.end && msDef(id)).sort((a, b) => (KIND_RANK[msDef(b).kind] - KIND_RANK[msDef(a).kind]) || (msDef(b).n - msDef(a).n));
   R.notes = data.filter(k => hasNote(k)).sort((a, b) => infos[b].score - infos[a].score || (a < b ? -1 : 1)).slice(0, 3).sort();
   R.noteCount = keys.filter(k => hasNote(k)).length;
-  return R;
+  return extendRecap(R);
 }
 function personaOf(R) {
   const rate = R.done.length / Math.max(1, R.keys.length);
@@ -1187,76 +1113,6 @@ const RC_BG = [['#3b1fa3', '#d9338f'], ['#0a5c8a', '#14b39b'], ['#a8301a', '#f09
 const rcBg = (i, a) => 'linear-gradient(165deg,' + RC_BG[i % RC_BG.length][0] + ',' + RC_BG[i % RC_BG.length][1] + ')';
 const cnt = (n, suf) => '<span class="cnt" data-n="' + n + '" data-suf="' + (suf || '') + '">0' + (suf || '') + '</span>';
 
-function buildSlides(R) {
-  const S = [], v = R.view, word = WORD[v], title = periodTitle(v, R.r);
-  const prevWord = v === 'week' ? 'last week' : v === 'month' ? 'last month' : 'last year';
-  let bgi = 0;
-  const add = (html, o) => S.push(Object.assign({ html, dur: 6500, bg: rcBg(bgi++) }, o || {}));
-  // 1 intro
-  S.push({ dur: 4800, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
-    '<div class="rc-kicker">Done · Recap</div><div class="rc-hero">' + esc(title) + '</div><div class="rc-title">in review</div><div class="rc-sub">Let’s see how your ' + word + ' went.</div><div class="rc-hint">Tap to continue</div>' });
-  // 2 showing up
-  let viz = '';
-  if (v === 'year') viz = '<div class="rc-bar"><i style="--w:' + pct(R.done.length / Math.max(1, R.keys.length)) + '%"></i></div>';
-  else {
-    const lead = v === 'month' ? (parseKey(R.r.start).getDay() - state.settings.weekStart + 7) % 7 : 0;
-    viz = '<div class="rc-dots">' + '<i class="e"></i>'.repeat(lead) + R.keys.map((k, i) => '<i class="' + (R.infos[k].complete ? 'on' : R.infos[k].any ? 'part' : '') + '" style="--d:' + i + '"></i>').join('') + '</div>';
-  }
-  add('<div class="rc-kicker">Showing up</div><div class="rc-big">' + cnt(R.done.length) + '</div><div class="rc-title">full check-in' + (R.done.length === 1 ? '' : 's') + '</div>' + viz +
-    '<div class="rc-sub">out of ' + R.keys.length + ' days · ' + R.answers.toLocaleString() + ' answers logged</div>');
-  // 3 score
-  const avgP = pct(R.avg), C = 326.7;
-  let chip = '';
-  if (R.prevAvg != null) { const d = avgP - pct(R.prevAvg); chip = '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts' : d < 0 ? '▼ ' + d + ' pts' : 'Same as') + ' vs ' + prevWord + '</div>'; }
-  add('<div class="rc-kicker">Habit win rate</div><div class="rc-ringwrap"><svg class="rc-ring" viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="p" cx="60" cy="60" r="52" style="--off:' + (C * (1 - R.avg)).toFixed(1) + '"/></svg><div class="rc-ringtxt">' + cnt(avgP, '%') + '</div></div>' +
-    '<div class="rc-title">of your habits won</div>' + chip + '<div class="rc-sub">' + (R.perfect ? R.perfect + ' perfect day' + (R.perfect === 1 ? '' : 's') + ' with every habit won' : 'Every day is a fresh shot at a perfect one') + '</div>');
-  // 4 top habit
-  if (R.rates.length) {
-    const t = R.rates[0], rest = R.rates.slice(1, 3);
-    S.push({ dur: 6800, bg: 'linear-gradient(165deg,' + shade(t.q.color, .38) + ',' + shade(t.q.color, .72) + ')', html:
-      '<div class="rc-kicker">Your top habit</div><div class="rc-habit" style="--c:' + t.q.color + '">' + esc(habitName(t.q)) + '</div><div class="rc-big sm">' + cnt(pct(t.rate), '%') + '</div><div class="rc-sub">of the days you answered</div>' +
-      (rest.length ? '<div class="rc-list">' + rest.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 2) + '</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>' + pct(o.rate) + '%</b></div>').join('') + '</div>' : '') });
-  }
-  // 5 streak
-  if (R.run >= 2 || (R.habitRun && R.habitRun.n >= 3)) {
-    add('<div class="rc-kicker">On a roll</div>' + (R.run >= 2 ? '<div class="rc-big">' + cnt(R.run) + '</div><div class="rc-title">days in a row</div><div class="rc-sub">' + fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd) + ', every question answered</div>' : '<div class="rc-title">Streak machine</div>') +
-      (R.habitRun && R.habitRun.n >= 3 ? '<div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.habitRun.q.color + '"><i></i>' + esc(habitName(R.habitRun.q)) + '</b><span>' + R.habitRun.n + ' days in a row</span></div>' : ''));
-  }
-  // 6 timing
-  const dowHave = R.dow.filter(x => x != null).length, monHave = R.mon.filter(x => x != null).length;
-  if (v === 'week' && R.data.length >= 2) {
-    const bd = R.bestDay, d = parseKey(bd);
-    add('<div class="rc-kicker">Your best day</div><div class="rc-hero sm">' + WEEKDAYS[d.getDay()] + '</div><div class="rc-sub">' + pct(R.infos[bd].score) + '% of your habits won, ' + fmtDate(bd) + '</div>' + rcBars(R.keys.map(k => R.infos[k].any ? R.infos[k].score : null), R.keys.map(k => WEEKDAYS[parseKey(k).getDay()].charAt(0)), R.keys.indexOf(bd)));
-  } else if (v === 'month' && dowHave >= 3) {
-    const mx = Math.max(...R.dow.map(x => x == null ? -1 : x)), bi = R.dow.indexOf(mx), bd = R.bestDay;
-    add('<div class="rc-kicker">Your power day</div><div class="rc-hero sm">' + WEEKDAYS[R.dowOrder[bi]] + 's</div><div class="rc-sub">averaged ' + pct(mx) + '% · best single day: ' + fmtDate(bd) + ' (' + pct(R.infos[bd].score) + '%)</div>' + rcBars(R.dow, R.dowOrder.map(d => WEEKDAYS[d].charAt(0)), bi));
-  } else if (v === 'year' && monHave >= 3) {
-    const mx = Math.max(...R.mon.map(x => x == null ? -1 : x)), bi = R.mon.indexOf(mx);
-    add('<div class="rc-kicker">Your best month</div><div class="rc-hero sm">' + MONTHS[bi] + '</div><div class="rc-sub">You averaged ' + pct(mx) + '% that month</div>' + rcBars(R.mon, MONTHS.map(m => m.charAt(0)), bi));
-  }
-  // 7 most improved
-  const up = R.movers[0];
-  if (up && up.d >= .1) add('<div class="rc-kicker">Glow-up</div><div class="rc-title">Most improved</div><div class="rc-habit" style="--c:' + up.q.color + '">' + esc(habitName(up.q)) + '</div><div class="rc-fromto"><span>' + pct(up.from) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(up.to) + '%</b></div><div class="rc-sub">first half → second half of the ' + word + '</div>');
-  // 8 room to grow
-  if (R.rates.length >= 4) {
-    const w = R.rates[R.rates.length - 1];
-    if (w.rate < R.rates[0].rate) add('<div class="rc-kicker">Room to grow</div><div class="rc-habit" style="--c:' + w.q.color + '">' + esc(habitName(w.q)) + '</div><div class="rc-big sm">' + cnt(pct(w.rate), '%') + '</div><div class="rc-sub">That’s your best shot at leveling up next ' + word + '. One more win a week adds up fast.</div>');
-  }
-  // 9 trophies
-  if (R.trophies.length) add('<div class="rc-kicker">Trophies</div><div class="rc-title">' + R.trophies.length + ' milestone' + (R.trophies.length === 1 ? '' : 's') + ' earned</div><div class="rc-badges">' + R.trophies.slice(0, 6).map(id => { const d = msDef(id); return '<div><div class="rb">' + badgeSVG(d) + '</div><span>' + esc(d.title) + '</span></div>'; }).join('') + '</div>' + (R.trophies.length > 6 ? '<div class="rc-sub">+' + (R.trophies.length - 6) + ' more in your trophy case</div>' : ''));
-  // 10 notes
-  if (R.notes.length) S.push({ dur: 9000, bg: rcBg(bgi++), html: '<div class="rc-kicker">Notes to self</div><div class="rc-title">Moments you wrote down</div><div class="rc-notes">' + R.notes.map(k => '<div class="rc-note"><small>' + WEEKDAYS[parseKey(k).getDay()].slice(0, 3) + ', ' + fmtDate(k) + ' · ' + pct(R.infos[k].score) + '%</small>' + esc(state.days[k].note.length > 160 ? state.days[k].note.slice(0, 157) + '…' : state.days[k].note) + '</div>').join('') + '</div>' + (R.noteCount > 3 ? '<div class="rc-sub">You wrote ' + R.noteCount + ' notes this ' + word + '</div>' : '') });
-  // 11 persona
-  const P = personaOf(R);
-  add('<div class="rc-kicker">Your ' + word + ' vibe</div><div class="rc-hero sm">' + esc(P[0]) + '</div><div class="rc-sub wide">' + esc(P[1]) + '</div>');
-  // 12 summary
-  const top = R.rates[0];
-  S.push({ dur: Infinity, last: true, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
-    '<div class="rc-kicker">That’s a wrap</div><div class="rc-title">' + esc(title) + '</div><div class="rc-sum"><div><b>' + R.done.length + '</b><span>check-ins</span></div><div><b>' + avgP + '%</b><span>win rate</span></div><div><b>' + R.run + '</b><span>best streak</span></div><div><b>' + R.perfect + '</b><span>perfect days</span></div></div>' +
-    (top ? '<div class="rc-card"><small>Top habit</small><b style="--c:' + top.q.color + '"><i></i>' + esc(habitName(top.q)) + '</b></div>' : '') +
-    '<div class="rc-btns"><button type="button" class="rc-btn p" data-act="rcClose">Done</button><button type="button" class="rc-btn" data-act="rcReplay">Replay</button></div>' });
-  return S;
-}
 function rcBars(vals, labels, hi) {
   const have = vals.filter(x => x != null), mn = Math.min(...have), rg = Math.max(...have) - mn;
   return '<div class="rc-bars">' + vals.map((x, i) => '<div class="b' + (i === hi ? ' hi' : '') + '"><i style="--h:' + (x == null ? 4 : rg < .02 ? 50 : 18 + (x - mn) / rg * 82) + 'px;--d:' + i + '"></i><span>' + labels[i] + '</span></div>').join('') + '</div>';
@@ -1302,9 +1158,9 @@ function showSlide(i, init) {
 }
 function countUp(el) {
   const target = Number(el.dataset.n) || 0, suf = el.dataset.suf || '';
-  if (reducedMotion() || !target) { el.textContent = target + suf; return; }
+  if (reducedMotion() || !target) { el.textContent = target.toLocaleString() + suf; return; }
   const t0 = performance.now(), dur = 1100;
-  (function f(t) { if (!el.isConnected) return; const p = clamp((t - t0 - 250) / dur, 0, 1), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(target * e) + suf; if (p < 1) rc.counters.push(requestAnimationFrame(f)); })(t0);
+  (function f(t) { if (!el.isConnected) return; const p = clamp((t - t0 - 250) / dur, 0, 1), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(target * e).toLocaleString() + suf; if (p < 1) rc.counters.push(requestAnimationFrame(f)); })(t0);
 }
 function rcLoop(t) {
   if (!rc.open) return;
@@ -1320,6 +1176,700 @@ function closeRecap() {
   rc.open = false; cancelAnimationFrame(rc.raf); rc.counters.forEach(cancelAnimationFrame);
   const root = $('#recap'); root.classList.remove('open'); setTimeout(() => { if (!rc.open) root.innerHTML = ''; }, 500);
   renderBanner(); if (tab === 'trends') renderTrends(true);
+}
+
+/* ============================================================
+   EVENTS
+   ============================================================ */
+const actions = {
+  tab: el => go(el.dataset.tab),
+  prevDay: () => changeDay(-1),
+  nextDay: () => changeDay(1),
+  today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
+  answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
+  trView: el => { tr.view = el.dataset.v; tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
+  trPrev: () => { tr.anchor = shiftAnchor(tr.view, tr.anchor, -1); renderTrends(); Sound.play('tick'); },
+  trNext: () => { const n = shiftAnchor(tr.view, tr.anchor, 1); if (periodRange(tr.view, tr.anchor).end >= todayKey()) return; tr.anchor = n > todayKey() ? todayKey() : n; renderTrends(); Sound.play('tick'); },
+  openDay: el => { Sound.play('tick'); openDay(el.dataset.day); },
+  qAdd: () => questionSheet(null),
+  qEdit: el => questionSheet(el.dataset.id),
+  qUp: el => moveQ(el.dataset.id, -1),
+  qDown: el => moveQ(el.dataset.id, 1),
+  qRestore: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (q && q.off.length) { q.off[q.off.length - 1].to = todayKey(); save(); Sound.play('add'); renderQuestions(); toast('Question restored'); } },
+  qPurge: el => { const q = state.questions.find(x => x.id === el.dataset.id); if (!q) return;
+    confirmSheet('Delete forever?', '“' + q.text + '” and every answer you ever gave to it will be erased. This can’t be undone.', 'Delete forever', () => {
+      state.questions = state.questions.filter(x => x.id !== q.id); Object.keys(state.days).forEach(k => delete state.days[k].a[q.id]); save(); Sound.play('remove'); renderQuestions(); toast('Deleted');
+    }, true); },
+  theme: el => { state.settings.theme = el.dataset.t; save(); applyTheme(el.dataset.t, true); $$('.theme').forEach(t => t.classList.toggle('on', t === el)); Sound.play('tick'); },
+  weekStart: el => { state.settings.weekStart = Number(el.dataset.v); save(); $('#wkSeg').style.setProperty('--i', state.settings.weekStart); $$('#wkSeg button').forEach(b => b.classList.toggle('on', b === el)); Sound.play('tick'); },
+  export: () => exportBackup(),
+  copyBackup: () => copyBackup(),
+  importFile: () => $('#fileIn').click(),
+  importPaste: () => pasteSheet(),
+  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
+    state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
+  }, true),
+  closeSheet: () => closeSheet(),
+  hxPick: el => { tr.habit = el.dataset.id; Sound.play('tick'); updateExplorer(); },
+  hmToggle: () => { tr.hmAll = !tr.hmAll; Sound.play('tick'); const b = $('#hmBody'); if (b) b.innerHTML = hmBody(tr.dk || deepKeys(tr.view, periodRange(tr.view, tr.anchor))); const c = $('#hmBody') && $('#hmBody').parentElement.querySelector('.cap'); if (c) c.textContent = (tr.hmAll ? 'Every habit' : 'The 10 habits whose results swing most') + ', day by day.'; },
+  openRecap: el => openRecap(el.dataset.v, el.dataset.a),
+  bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
+  rcClose: () => closeRecap(),
+  rcReplay: () => showSlide(0),
+  celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
+  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } }
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
+  const fn = actions[el.dataset.act]; if (fn) fn(el, e);
+  const a = document.activeElement; if (a && a !== el && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !el.contains(a)) a.blur();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
+  if (e.target.id === 'datePick') {
+    const v = e.target.value, t = todayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    viewKey = v > t ? t : v; followToday = viewKey === t; renderCheckin('enter'); Sound.play('tick');
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
+  if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
+});
+document.addEventListener('change', e => { if (e.target.id === 'volSl') Sound.play('yes'); });
+// scroll an element into view inside its own scroll area only (scrollIntoView can also shift the outer app frame)
+function scrollInto(el, where) {
+  const sc = el.closest('.scroll, .sheet'); if (!sc) return;
+  const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
+  const target = where === 'center' ? sc.scrollTop + (a.top - b.top) - (b.height / 2 - a.height / 2) : sc.scrollTop + (a.bottom > b.bottom - 16 ? a.bottom - b.bottom + 24 : 0);
+  sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+}
+document.addEventListener('focusin', e => { if (e.target.id === 'noteTx') setTimeout(() => scrollInto(e.target, 'center'), 380); });
+document.addEventListener('focusout', e => { if (e.target.id === 'noteTx') flushNote(); });
+// tapping empty space closes the keyboard
+document.addEventListener('touchstart', e => { const a = document.activeElement; if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !e.target.closest('textarea,input,button,[data-act],label')) a.blur(); }, { passive: true });
+// keep scroll inside the scroll areas only (stops the whole page rubber-banding)
+document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea, .cel-card')) e.preventDefault(); }, { passive: false });
+['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+
+/* ============================================================
+   DEEP-DIVE ANALYTICS (shared by Trends and Recaps)
+   ============================================================ */
+const OTHER_CAT = { id: 'other', name: 'Your own', emoji: '⭐', color: '#9aa1c9' };
+const CATS = [
+  { id: 'rest',    name: 'Sleep & Rest',   emoji: '😴', color: '#7c8cff', ids: ['sleep', 'dream', 'screens', 'bed10'] },
+  { id: 'body',    name: 'Body',           emoji: '💪', color: '#ff7a59', ids: ['workout', 'abs', 'walk', 'outside', 'water', 'vitamins', 'creatine'] },
+  { id: 'food',    name: 'Food',           emoji: '🥗', color: '#7ed957', ids: ['breakfast', 'lunch', 'dinner', 'veg', 'protein', 'junk', 'processed', 'orderout'] },
+  { id: 'mind',    name: 'Mind & Growth',  emoji: '🧠', color: '#b57bff', ids: ['skill', 'read', 'write', 'journal', 'newthing', 'artist', 'photo'] },
+  { id: 'people',  name: 'Connection',     emoji: '🫶', color: '#ff6fa8', ids: ['mom', 'dad', 'sibs', 'friend', 'seefriend', 'compliment', 'kind'] },
+  { id: 'joy',     name: 'Joy & Feelings', emoji: '😄', color: '#ffc93c', ids: ['joy', 'laugh', 'cry'] },
+  { id: 'routine', name: 'Routines',       emoji: '🛏️', color: '#4fc3f7', ids: ['bed', 'teeth_am', 'teeth_pm'] },
+  { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'buy', 'doom', 'game'] }
+];
+const catOf = q => CATS.find(c => c.ids.includes(q.id)) || OTHER_CAT;
+const fmtHour = h => { let H = Math.floor(h), M = Math.round((h - H) * 60); if (M === 60) { H++; M = 0; } const ap = H >= 12 && H < 24 ? 'PM' : 'AM'; return (H % 12 === 0 ? 12 : H % 12) + ':' + pad(M) + ' ' + ap; };
+const STOP = new Set('a about after all also am an and any are as at be because been but by can could day did do for from get got had has have he her him his how i if in into is it its just like me more my not now of on one or our out so some than that the their them then there they this to too up us very was we were what when which who will with would you your today yesterday really still felt feel made make went going took had'.split(' '));
+
+// one row per day that has answers: { k, dow, m: { questionId: 1 (win) | 0 (miss) }, n }
+function rowsFor(keys) {
+  const rows = [];
+  keys.forEach(k => {
+    const rec = state.days[k]; if (!rec) return;
+    const m = {}; let n = 0;
+    state.questions.forEach(q => { if (!applies(q, k)) return; const v = rec.a[q.id]; if (v === 1 || v === 0) { m[q.id] = v === q.good ? 1 : 0; n++; } });
+    if (n) rows.push({ k, dow: parseKey(k).getDay(), m, n });
+  });
+  return rows;
+}
+// habits whose wins go with winning everything else
+function keystones(keys, minEach) {
+  const rows = rowsFor(keys), out = [];
+  if (rows.length < 10) return out;
+  state.questions.forEach(q => {
+    const w = [], l = [];
+    rows.forEach(r => {
+      if (r.m[q.id] === undefined) return;
+      const others = Object.keys(r.m).filter(id => id !== q.id); if (others.length < 3) return;
+      const rate = others.reduce((s, id) => s + r.m[id], 0) / others.length;
+      (r.m[q.id] === 1 ? w : l).push(rate);
+    });
+    if (w.length >= minEach && l.length >= minEach) out.push({ q, with: mean(w), without: mean(l), lift: mean(w) - mean(l), nw: w.length, nl: l.length });
+  });
+  return out.sort((a, b) => b.lift - a.lift);
+}
+// days that had exactly one miss, and which habit it was
+function soleMisses(keys) {
+  const c = {}; let one = 0;
+  keys.forEach(k => {
+    const inf = dayInfo(k); if (!inf.total || inf.answered < Math.ceil(inf.total * .8)) return;
+    const miss = inf.qs.filter(q => { const v = inf.a[q.id]; return (v === 1 || v === 0) && v !== q.good; });
+    if (miss.length === 1) { one++; c[miss[0].id] = (c[miss[0].id] || 0) + 1; }
+  });
+  const list = Object.keys(c).map(id => ({ q: state.questions.find(x => x.id === id), n: c[id] })).filter(o => o.q).sort((a, b) => b.n - a.n);
+  return { list, oneAway: one };
+}
+// after a miss, how often is the same habit a win the very next day?
+function bounceBack(keys) {
+  const set = new Set(keys), per = {}; let ev = 0, ok = 0;
+  keys.forEach(k => {
+    const nk = addDays(k, 1); if (!set.has(nk)) return;
+    const a = state.days[k], b = state.days[nk]; if (!a || !b) return;
+    state.questions.forEach(q => {
+      if (!applies(q, k) || !applies(q, nk)) return;
+      const v = a.a[q.id], w = b.a[q.id];
+      if ((v !== 1 && v !== 0) || (w !== 1 && w !== 0) || v === q.good) return;
+      const o = per[q.id] || (per[q.id] = { q, ev: 0, ok: 0 }); o.ev++; ev++;
+      if (w === q.good) { o.ok++; ok++; }
+    });
+  });
+  const list = Object.values(per).filter(o => o.ev >= 3).map(o => ({ q: o.q, ev: o.ev, rate: o.ok / o.ev })).sort((a, b) => b.rate - a.rate || b.ev - a.ev);
+  return { ev, ok, rate: ev ? ok / ev : null, list };
+}
+// per habit, per weekday: answers and wins
+function weekdayRates(keys) {
+  const per = {};
+  keys.forEach(k => {
+    const rec = state.days[k]; if (!rec) return; const dow = parseKey(k).getDay();
+    state.questions.forEach(q => {
+      if (!applies(q, k)) return; const v = rec.a[q.id]; if (v !== 1 && v !== 0) return;
+      const o = per[q.id] || (per[q.id] = { q, d: Array.from({ length: 7 }, () => ({ a: 0, w: 0 })) });
+      o.d[dow].a++; if (v === q.good) o.d[dow].w++;
+    });
+  });
+  return Object.values(per);
+}
+function weekendLean(wd, minWe, minWk) {
+  const lean = [];
+  wd.forEach(o => {
+    const we = { a: o.d[0].a + o.d[6].a, w: o.d[0].w + o.d[6].w }, wk = { a: 0, w: 0 };
+    for (let i = 1; i <= 5; i++) { wk.a += o.d[i].a; wk.w += o.d[i].w; }
+    if (we.a < minWe || wk.a < minWk) return;
+    lean.push({ q: o.q, d: we.w / we.a - wk.w / wk.a });
+  });
+  return { we: lean.filter(x => x.d >= .2).sort((a, b) => b.d - a.d).slice(0, 3), wk: lean.filter(x => x.d <= -.2).sort((a, b) => a.d - b.d).slice(0, 3) };
+}
+// the time of day each full check-in was finished (only same-day check-ins count)
+function checkinTimes(keys) {
+  const hrs = []; let same = 0, total = 0;
+  keys.forEach(k => {
+    const rec = state.days[k]; if (!rec || !rec.done) return; total++;
+    const d = new Date(rec.done); if (keyOf(d) !== k) return; same++; hrs.push(d.getHours() + d.getMinutes() / 60);
+  });
+  return { hrs, same, total };
+}
+// longest win-run per habit inside a range
+function habitRuns(keys) {
+  const res = [];
+  state.questions.forEach(q => {
+    let run = 0, best = 0, bEnd = null;
+    keys.forEach(k => {
+      const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined;
+      if ((v === 1 || v === 0) && v === q.good) { run++; if (run > best) { best = run; bEnd = k; } } else run = 0;
+    });
+    if (best) res.push({ q, n: best, end: bEnd, start: addDays(bEnd, -(best - 1)) });
+  });
+  return res.sort((a, b) => b.n - a.n);
+}
+function catRates(keys) {
+  const m = {};
+  habitRates(keys).forEach(o => { const c = catOf(o.q), x = m[c.id] || (m[c.id] = { c, a: 0, w: 0, hs: 0 }); x.a += o.a; x.w += o.w; x.hs++; });
+  return Object.values(m).filter(x => x.a >= 3).map(x => ({ c: x.c, rate: x.w / x.a, a: x.a, hs: x.hs })).sort((a, b) => b.rate - a.rate);
+}
+// question order runs through the day, so split it into thirds
+function dayParts(keys) {
+  const N = Math.max(1, state.questions.length), idx = {}; state.questions.forEach((q, i) => idx[q.id] = i);
+  const parts = [{ n: 'Morning', e: '🌅', a: 0, w: 0 }, { n: 'Afternoon', e: '☀️', a: 0, w: 0 }, { n: 'Evening', e: '🌙', a: 0, w: 0 }];
+  habitRates(keys).forEach(o => { const p = parts[Math.min(2, Math.floor(idx[o.q.id] / N * 3))]; p.a += o.a; p.w += o.w; });
+  return parts.map(p => Object.assign(p, { rate: p.a ? p.w / p.a : 0 }));
+}
+function extremeDays(keys) {
+  const all = keys.map(k => ({ k, inf: dayInfo(k) })).filter(d => d.inf.answered >= Math.max(3, Math.ceil(d.inf.total * .5)));
+  const sorted = all.slice().sort((a, b) => b.inf.score - a.inf.score || (a.k < b.k ? 1 : -1));
+  return { all, best: sorted[0] || null, worst: sorted[sorted.length - 1] || null, best3: sorted.slice(0, 3), worst3: sorted.slice(-3).reverse() };
+}
+function noteStats(keys) {
+  const withN = keys.filter(k => hasNote(k) && dayInfo(k).any), without = keys.filter(k => !hasNote(k) && dayInfo(k).any), words = {};
+  keys.forEach(k => {
+    if (!hasNote(k)) return;
+    (state.days[k].note.toLowerCase().match(/[a-z’']{3,}/g) || []).forEach(w => { w = w.replace(/[’']s$/, ''); if (w.length < 3 || STOP.has(w)) return; words[w] = (words[w] || 0) + 1; });
+  });
+  const top = Object.keys(words).map(w => ({ w, n: words[w] })).filter(x => x.n >= 2).sort((a, b) => b.n - a.n || (a.w < b.w ? -1 : 1)).slice(0, 8);
+  return { count: keys.filter(k => hasNote(k)).length, nWith: withN.length, nWithout: without.length,
+    withAvg: withN.length ? mean(withN.map(k => dayInfo(k).score)) : null, withoutAvg: without.length ? mean(without.map(k => dayInfo(k).score)) : null, top };
+}
+// longest stretch of days with no answers between two days that have answers
+function longestGap(keys) {
+  const data = keys.filter(k => dayInfo(k).any); if (data.length < 2) return null;
+  const first = data[0], last = data[data.length - 1]; let best = null, run = 0, start = null;
+  keys.forEach(k => {
+    if (k < first || k > last) return;
+    if (!dayInfo(k).any) { if (!run) start = k; run++; if (!best || run > best.n) best = { n: run, start, end: k }; } else run = 0;
+  });
+  return best;
+}
+// the habit whose win most predicts another habit's win
+function bestPartner(q, keys) {
+  const rows = rowsFor(keys); let best = null;
+  state.questions.forEach(B => {
+    if (B.id === q.id || !isActive(B)) return;
+    let n1 = 0, w1 = 0, n0 = 0, w0 = 0;
+    rows.forEach(r => { const a = r.m[q.id], b = r.m[B.id]; if (a === undefined || b === undefined) return; if (a === 1) { n1++; w1 += b; } else { n0++; w0 += b; } });
+    if (n1 < 6 || n0 < 4) return;
+    const p1 = w1 / n1, p0 = w0 / n0, lift = p1 - p0;
+    if (lift >= .15 && (!best || lift > best.lift)) best = { q: B, p1, p0, lift };
+  });
+  return best;
+}
+function winsList(k, n) {
+  const inf = dayInfo(k); return inf.qs.filter(q => inf.a[q.id] === q.good).slice(0, n).map(q => habitBase(q));
+}
+// Week view has too little data for patterns, so deep dives use everything; Month/Year use that period.
+function deepKeys(view, r) {
+  const today = todayKey(), first = firstDataKey(); if (!first) return [];
+  if (view === 'week') return rangeKeys(first, today);
+  return rangeKeys(r.start, r.end).filter(k => k <= today && k >= first);
+}
+
+/* ============================================================
+   TRENDS — deep-dive cards
+   ============================================================ */
+function lineChart(pts, labels, withAvg) {
+  const W = 340, H = 128, pl = 30, pr = 8, pt = 10, pb = 22, n = pts.length;
+  const x = i => pl + (n === 1 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (n - 1));
+  const y = v => pt + (1 - v) * (H - pt - pb);
+  const curves = arr => {
+    const out = []; let seg = [];
+    const fl = () => {
+      if (seg.length > 1) {
+        let d = 'M' + x(seg[0]) + ' ' + y(arr[seg[0]]);
+        for (let j = 1; j < seg.length; j++) { const a = seg[j - 1], b = seg[j], mx = (x(a) + x(b)) / 2; d += ' C' + mx + ' ' + y(arr[a]) + ' ' + mx + ' ' + y(arr[b]) + ' ' + x(b) + ' ' + y(arr[b]); }
+        out.push({ d, a: seg[0], b: seg[seg.length - 1] });
+      }
+      seg = [];
+    };
+    arr.forEach((v, i) => { if (v == null) fl(); else seg.push(i); }); fl(); return out;
+  };
+  let g = '';
+  [0, .5, 1].forEach(v => { g += '<line class="grid" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="' + (pl - 6) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + pct(v) + '</text>'; });
+  let paths = '', areas = '', dots = '', avgP = '';
+  curves(pts).forEach(c => {
+    paths += '<path class="ln" d="' + c.d + '"/>';
+    areas += '<path d="' + c.d + ' L' + x(c.b) + ' ' + (H - pb) + ' L' + x(c.a) + ' ' + (H - pb) + 'Z" fill="url(#ga)"/>';
+  });
+  if (withAvg) {
+    const av = pts.map((v, i) => { const w = pts.slice(Math.max(0, i - 6), i + 1).filter(z => z != null); return v == null || w.length < 3 ? null : mean(w); });
+    curves(av).forEach(c => { avgP += '<path class="ln2" d="' + c.d + '"/>'; });
+  }
+  pts.forEach((v, i) => { if (v != null && n <= 31) dots += '<circle class="dot" cx="' + x(i) + '" cy="' + y(v) + '" r="' + (n > 12 ? 2.4 : 4) + '"/>'; });
+  let lb = ''; labels.forEach((t, i) => { if (t) lb += '<text x="' + x(i) + '" y="' + (H - 5) + '" text-anchor="middle">' + t + '</text>'; });
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Score trend"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>' + g + areas + paths + avgP + dots + lb + '</svg>';
+}
+
+/* ---------- Habit explorer ---------- */
+function explorerCard(elapsed) {
+  const act = state.questions.filter(isActive); if (!act.length) return '';
+  if (!tr.habit || !act.some(q => q.id === tr.habit)) { const rs = habitRates(elapsed).sort((a, b) => b.rate - a.rate || b.a - a.a); tr.habit = rs.length ? rs[0].q.id : act[0].id; }
+  const q = act.find(x => x.id === tr.habit);
+  return '<div class="card"><h3>Habit explorer</h3><div class="cap">Pick any habit to see its whole story: streaks, best days, and what it goes with.</div>' +
+    '<div class="hx-chips">' + act.map(a => '<button type="button" class="hx-chip' + (a.id === q.id ? ' on' : '') + '" style="--c:' + a.color + ';--ci:' + ink(a.color) + '" data-act="hxPick" data-id="' + esc(a.id) + '"><i></i><span>' + esc(labelOf(a)) + '</span></button>').join('') + '</div>' +
+    '<div id="hxPanel" style="--c:' + q.color + ';--ci:' + ink(q.color) + '">' + hxPanel(q) + '</div></div>';
+}
+function hxPanel(q) {
+  const today = todayKey(), view = tr.view, r = periodRange(view, tr.anchor), ws = state.settings.weekStart;
+  const keys = rangeKeys(r.start, r.end), past = keys.filter(k => k <= today), first = firstDataKey(), allKeys = first ? rangeKeys(first, today) : [];
+  const per = habitRates(past).find(o => o.q.id === q.id), all = habitRates(allKeys).find(o => o.q.id === q.id);
+  const stk = habitStreaks().find(s => s.q.id === q.id) || { cur: 0, best: 0 };
+  const cat = catOf(q);
+  const st = k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; return v === 1 || v === 0 ? (v === q.good ? 'w' : 'l') : 'n'; };
+  const stat = (n, l) => '<div class="hx-s"><b>' + n + '</b><span>' + l + '</span></div>';
+  let h = '<div class="hx-head"><i></i><div><b>' + esc(habitBase(q)) + '</b><small>' + cat.emoji + ' ' + esc(cat.name) + (q.good === 0 ? ' · a win is a No' : '') + '</small></div></div>';
+  h += '<div class="hx-stats">' + stat(per ? pct(per.rate) + '%' : '–', 'this ' + view) + stat(all ? pct(all.rate) + '%' : '–', 'all-time') + stat(stk.cur, 'streak now') + stat(stk.best, 'best streak') + '</div>';
+  if (view === 'year') {
+    const byM = Array.from({ length: 12 }, () => ({ a: 0, w: 0 }));
+    past.forEach(k => { const s = st(k); if (s === 'n') return; const m = parseKey(k).getMonth(); byM[m].a++; if (s === 'w') byM[m].w++; });
+    const rt = byM.map(o => o.a ? o.w / o.a : null), mx = Math.max(...rt.map(x => x == null ? -1 : x));
+    h += '<div class="hx-t">Month by month</div><div class="bars hx-bars">' + rt.map((v, i) => '<div class="bar' + (v != null && v === mx ? ' best' : '') + '"><em>' + (v == null ? '' : pct(v)) + '</em><i style="height:' + (v == null ? 4 : 10 + v * 62) + 'px;opacity:' + (v === mx ? 1 : .55) + '"></i><span>' + MONTHS[i].charAt(0) + '</span></div>').join('') + '</div>';
+  } else {
+    const lead = view === 'month' ? (parseKey(r.start).getDay() - ws + 7) % 7 : 0;
+    h += '<div class="hx-t">' + (view === 'week' ? 'This week' : 'Day by day') + '</div>';
+    if (view === 'month') { h += '<div class="mhead">'; for (let i = 0; i < 7; i++) h += '<span>' + WEEKDAYS[(i + ws) % 7].charAt(0) + '</span>'; h += '</div>'; }
+    h += '<div class="hx-grid">' + '<span class="hx-sq e"></span>'.repeat(lead) + keys.map(k => {
+      const d = parseKey(k), fut = k > today, s = fut ? 'f' : st(k);
+      return '<button type="button" class="hx-sq ' + s + '" data-act="openDay" data-day="' + k + '"' + (fut ? ' disabled' : '') + '>' + (view === 'week' ? '<small>' + WEEKDAYS[d.getDay()].slice(0, 3) + '</small>' : '') + d.getDate() + '</button>';
+    }).join('') + '</div>';
+  }
+  const dk = deepKeys(view, r), wd = weekdayRates(dk).find(o => o.q.id === q.id);
+  if (wd && wd.d.reduce((s, x) => s + x.a, 0) >= 7) {
+    const order = Array.from({ length: 7 }, (_, i) => (i + ws) % 7), rt = order.map(d => wd.d[d].a ? wd.d[d].w / wd.d[d].a : null), mx = Math.max(...rt.map(x => x == null ? -1 : x)), hi = rt.indexOf(mx);
+    h += '<div class="hx-t">Strongest days · ' + esc(view === 'week' ? 'all-time' : periodLabel(view, r)) + '</div><div class="bars hx-bars">' + order.map((d, i) => '<div class="bar' + (i === hi ? ' best' : '') + '"><em>' + (rt[i] == null ? '' : pct(rt[i])) + '</em><i style="height:' + (rt[i] == null ? 4 : 10 + rt[i] * 62) + 'px;opacity:' + (i === hi ? 1 : .55) + '"></i><span>' + WEEKDAYS[d].charAt(0) + '</span></div>').join('') + '</div>';
+  }
+  let lastMiss = null, lastWin = null;
+  for (let i = allKeys.length - 1; i >= 0 && (!lastMiss || !lastWin); i--) { const s = st(allKeys[i]); if (s === 'l' && !lastMiss) lastMiss = allKeys[i]; if (s === 'w' && !lastWin) lastWin = allKeys[i]; }
+  const facts = [];
+  if (all) facts.push('Answered <b>' + all.a + '</b> time' + (all.a === 1 ? '' : 's') + ' and won <b>' + all.w + '</b>.');
+  if (lastWin) facts.push('Last win: <b>' + fmtDate(lastWin, true) + '</b>' + (lastMiss ? ' · last miss: <b>' + fmtDate(lastMiss, true) + '</b>' : ' · never missed.'));
+  else if (lastMiss) facts.push('No wins yet. Last miss: <b>' + fmtDate(lastMiss, true) + '</b>.');
+  const pt = bestPartner(q, allKeys);
+  if (pt) facts.push('Pairs best with <b>' + esc(habitBase(pt.q)) + '</b>: you win it <b>' + pct(pt.p1) + '%</b> of the time when you win this, vs ' + pct(pt.p0) + '% when you don’t.');
+  if (facts.length) h += '<div class="hx-facts">' + facts.map(f => '<div class="hx-f">' + f + '</div>').join('') + '</div>';
+  return h;
+}
+function updateExplorer() {
+  const q = state.questions.find(x => x.id === tr.habit), p = $('#hxPanel'); if (!q || !p) return;
+  p.style.setProperty('--c', q.color); p.style.setProperty('--ci', ink(q.color)); p.innerHTML = hxPanel(q);
+  p.classList.remove('swap'); void p.offsetWidth; p.classList.add('swap');
+  $$('.hx-chip').forEach(c => c.classList.toggle('on', c.dataset.id === tr.habit));
+  const on = $('.hx-chip.on'), box = $('.hx-chips');
+  if (on && box && box.scrollTo) box.scrollTo({ left: on.offsetLeft - box.clientWidth / 2 + on.clientWidth / 2, behavior: 'smooth' });
+}
+
+/* ---------- other deep-dive cards ---------- */
+function catCard(dk) {
+  const cs = catRates(dk); if (cs.length < 2) return '';
+  const best = cs[0], worst = cs[cs.length - 1];
+  return '<div class="card"><h3>By area of life</h3><div class="cap">Win rate across the habits in each group.</div>' +
+    '<div class="callouts"><div class="callout"><small>🏆 Strongest area</small><b>' + best.c.emoji + ' ' + esc(best.c.name) + '</b></div><div class="callout"><small>🌱 Room to grow</small><b>' + worst.c.emoji + ' ' + esc(worst.c.name) + '</b></div></div>' +
+    cs.map(o => '<div class="hrow" style="--c:' + o.c.color + ';--w:' + pct(o.rate) + '%"><div class="hn"><span class="em">' + o.c.emoji + '</span><span>' + esc(o.c.name) + ' <small>· ' + o.hs + '</small></span></div><div class="hp">' + pct(o.rate) + '%</div><div class="tr"><i></i></div></div>').join('') + '</div>';
+}
+function partsCard(dk) {
+  const ps = dayParts(dk); if (ps.some(p => p.a < 10)) return '';
+  const best = ps.reduce((b, p) => p.rate > b.rate ? p : b), mn = Math.min(...ps.map(p => p.rate)), rg = Math.max(...ps.map(p => p.rate)) - mn;
+  return '<div class="card"><h3>Morning, afternoon, evening</h3><div class="cap">Your questions run in time-of-day order, so splitting the list into thirds shows when you’re strongest.</div><div class="bars">' +
+    ps.map(p => '<div class="bar' + (p === best ? ' best' : '') + '"><em>' + pct(p.rate) + '</em><i style="height:' + (rg < .02 ? 50 : 22 + (p.rate - mn) / rg * 56) + 'px"></i><span>' + p.e + ' ' + p.n + '</span></div>').join('') +
+    '</div><div class="meta">You’re strongest in the <b style="color:var(--text)">' + best.n.toLowerCase() + '</b> (' + pct(best.rate) + '%).</div></div>';
+}
+function keystoneCard(dk) {
+  const ks = keystones(dk, 4).filter(k => k.lift >= .05).slice(0, 3); if (!ks.length) return '';
+  return '<div class="card"><h3>Keystone habits</h3><div class="cap">Winning these goes with winning everything else. It’s a pattern, not proof of cause.</div>' +
+    ks.map(k => '<div class="ks" style="--c:' + k.q.color + '"><div class="ks-h"><i></i><span>' + esc(labelOf(k.q)) + '</span><b>+' + Math.round(k.lift * 100) + ' pts</b></div><div class="ks-s">Win it, and you win <b>' + pct(k.with) + '%</b> of your other habits. Miss it: <b>' + pct(k.without) + '%</b>. (' + k.nw + ' vs ' + k.nl + ' days)</div></div>').join('') + '</div>';
+}
+function closeCallsCard(dk) {
+  const s = soleMisses(dk); if (s.oneAway < 2 || !s.list.length) return '';
+  const top = s.list[0];
+  return '<div class="card"><h3>So close</h3><div class="cap">Days with just one miss, and the habit that kept them from perfect.</div>' +
+    '<div class="stats" style="margin-bottom:12px"><div class="stat hero"><div class="n">' + s.oneAway + '</div><div class="l">one-miss days</div><div class="s">a single habit away</div></div><div class="stat"><div class="n">' + top.n + '×</div><div class="l">top culprit</div><div class="s">' + esc(habitBase(top.q)) + '</div></div></div>' +
+    s.list.slice(0, 5).map(o => '<div class="hrow" style="--c:' + o.q.color + ';--w:' + Math.round(o.n / top.n * 100) + '%"><div class="hn"><i></i><span>' + esc(labelOf(o.q)) + '</span></div><div class="hp">' + o.n + '×</div><div class="tr"><i></i></div></div>').join('') + '</div>';
+}
+function hmBody(dk) {
+  const wd = weekdayRates(dk), ws = state.settings.weekStart, order = Array.from({ length: 7 }, (_, i) => (i + ws) % 7), qi = {}; state.questions.forEach((q, i) => qi[q.id] = i);
+  const items = wd.filter(o => state.questions.find(x => x.id === o.q.id && isActive(x))).map(o => {
+    const cells = o.d.map(x => x.a >= 2 ? x.w / x.a : null), have = cells.filter(c => c != null);
+    return { q: o.q, d: o.d, cells, spread: have.length >= 3 ? Math.max(...have) - Math.min(...have) : -1 };
+  }).filter(o => o.spread >= 0);
+  if (!items.length) return '';
+  const shown = tr.hmAll ? items.slice().sort((a, b) => qi[a.q.id] - qi[b.q.id]) : items.slice().sort((a, b) => b.spread - a.spread).slice(0, 10);
+  let h = '<div class="hm-h"><span></span>' + order.map(d => '<span>' + WEEKDAYS[d].charAt(0) + '</span>').join('') + '</div>';
+  h += shown.map(o => '<div class="hm-r" style="--c:' + o.q.color + '"><div class="hm-n"><i></i><span>' + esc(habitBase(o.q)) + '</span></div>' + order.map(d => {
+    const v = o.cells[d]; return v == null ? '<i class="hm-c e"></i>' : '<i class="hm-c" title="' + WEEKDAYS[d] + ' ' + pct(v) + '% (' + o.d[d].a + ' days)" style="opacity:' + (0.16 + 0.84 * v).toFixed(2) + '"></i>';
+  }).join('') + '</div>').join('');
+  h += '<div class="hm-leg">Brighter = won more often on that weekday</div>';
+  if (items.length > 10) h += '<button type="button" class="btn sm" data-act="hmToggle">' + (tr.hmAll ? 'Show the 10 biggest swings' : 'Show all ' + items.length + ' habits') + '</button>';
+  return h;
+}
+function weekdayCard(dk) {
+  const wd = weekdayRates(dk); if (!wd.length) return '';
+  const body = hmBody(dk); if (!body) return '';
+  const lean = weekendLean(wd, 4, 10);
+  let h = '<div class="card"><h3>Weekday heatmap</h3><div class="cap">' + (tr.hmAll ? 'Every habit' : 'The 10 habits whose results swing most') + ', day by day.</div>';
+  if (lean.we.length || lean.wk.length) {
+    h += '<div class="callouts">' +
+      (lean.we.length ? '<div class="callout" style="--c:' + lean.we[0].q.color + '"><small>🎉 Weekend habit</small><b>' + esc(habitBase(lean.we[0].q)) + '</b><span class="dim">+' + Math.round(lean.we[0].d * 100) + ' pts on weekends</span></div>' : '') +
+      (lean.wk.length ? '<div class="callout" style="--c:' + lean.wk[0].q.color + '"><small>💼 Weekday habit</small><b>' + esc(habitBase(lean.wk[0].q)) + '</b><span class="dim">+' + Math.round(-lean.wk[0].d * 100) + ' pts on weekdays</span></div>' : '') + '</div>';
+  }
+  return h + '<div id="hmBody">' + body + '</div></div>';
+}
+function bounceCard(dk) {
+  const b = bounceBack(dk); if (b.ev < 8) return '';
+  const rs = habitRates(dk), base = rs.reduce((s, o) => s + o.w, 0) / Math.max(1, rs.reduce((s, o) => s + o.a, 0));
+  let h = '<div class="card"><h3>Bounce-back</h3><div class="cap">When you miss a habit, how often do you win it the very next day?</div>' +
+    '<div class="stats" style="margin-bottom:12px"><div class="stat hero"><div class="n">' + pct(b.rate) + '%</div><div class="l">bounce back</div><div class="s">' + b.ev + ' misses checked</div></div><div class="stat"><div class="n">' + pct(base) + '%</div><div class="l">usual win rate</div><div class="s">' + (b.rate >= base ? 'you recover well' : 'misses can stick') + '</div></div></div>';
+  const best = b.list.slice(0, 3), worst = b.list.length >= 5 ? b.list.slice(-3).reverse().filter(o => o.rate < .5) : [];
+  const row = o => '<div class="hrow" style="--c:' + o.q.color + ';--w:' + pct(o.rate) + '%"><div class="hn"><i></i><span>' + esc(labelOf(o.q)) + '</span></div><div class="hp">' + pct(o.rate) + '%</div><div class="tr"><i></i></div></div>';
+  if (best.length) h += '<div class="tg-h" style="margin-top:6px">🔁 Bounces back fastest</div>' + best.map(row).join('');
+  if (worst.length) h += '<div class="tg-h">🧲 Hardest to shake</div>' + worst.map(row).join('');
+  return h + '</div>';
+}
+function extremesCard(keys) {
+  const ex = extremeDays(keys), n = Math.min(3, Math.floor(ex.all.length / 2)); if (n < 1) return '';
+  const row = d => { const dd = parseKey(d.k); return '<button type="button" class="dl" data-act="openDay" data-day="' + d.k + '"><div class="dd"><b>' + WEEKDAYS[dd.getDay()].slice(0, 3) + '</b><span>' + dd.getDate() + '</span></div><div class="dt"><b>' + pct(d.inf.score) + '%</b><small>' + d.inf.wins + ' of ' + d.inf.total + ' won · ' + fmtDate(d.k) + '</small></div>' + (hasNote(d.k) ? '<em class="ndot" style="margin:0 0 0 auto"></em>' : '') + '</button>'; };
+  return '<div class="card"><h3>Best & toughest days</h3><div class="cap">Tap a day to open it.</div><div class="tg-h" style="margin-top:0">🌟 Best days</div>' + ex.best3.slice(0, n).map(row).join('') + '<div class="tg-h">🧗 Toughest days</div>' + ex.worst3.slice(0, n).map(row).join('') + '</div>';
+}
+function ritualCard(dk) {
+  const t = checkinTimes(dk); if (t.hrs.length < 3) return '';
+  const avg = mean(t.hrs), blocks = Array(8).fill(0); t.hrs.forEach(h => blocks[Math.min(7, Math.floor(h / 3))]++);
+  const mx = Math.max(...blocks), bi = blocks.indexOf(mx), labs = ['12a', '3a', '6a', '9a', '12p', '3p', '6p', '9p'];
+  return '<div class="card"><h3>Check-in ritual</h3><div class="cap">When you usually finish your daily check-in.</div>' +
+    '<div class="callouts"><div class="callout"><small>⏰ Usual time</small><b>' + fmtHour(avg) + '</b></div><div class="callout"><small>📅 Same-day</small><b>' + pct(t.same / Math.max(1, t.total)) + '%</b></div></div>' +
+    '<div class="bars">' + blocks.map((c, i) => '<div class="bar' + (i === bi ? ' best' : '') + '"><em>' + (c || '') + '</em><i style="height:' + (c ? 14 + c / mx * 62 : 4) + 'px"></i><span>' + labs[i] + '</span></div>').join('') + '</div>' +
+    '<div class="meta">Earliest finish <b style="color:var(--text)">' + fmtHour(Math.min(...t.hrs)) + '</b> · latest <b style="color:var(--text)">' + fmtHour(Math.max(...t.hrs)) + '</b>. Bars count check-ins per 3-hour block.</div></div>';
+}
+function consistencyCard(dk) {
+  const first = firstDataKey(); if (!first) return '';
+  const ks = dk.filter(k => k >= first); if (ks.length < 3) return '';
+  const dataDays = ks.filter(k => dayInfo(k).any), gap = longestGap(ks), t = checkinTimes(ks);
+  const avgAns = dataDays.length ? mean(dataDays.map(k => dayInfo(k).answered)) : 0;
+  return '<div class="card"><h3>Consistency</h3><div class="cap">How reliably you show up.</div><div class="stats" style="margin-bottom:0">' +
+    '<div class="stat hero"><div class="n">' + pct(dataDays.length / ks.length) + '%</div><div class="l">days checked in</div><div class="s">' + dataDays.length + ' of ' + ks.length + ' days</div></div>' +
+    '<div class="stat"><div class="n">' + (gap ? gap.n : 0) + '</div><div class="l">longest break</div><div class="s">' + (gap ? 'days, ' + fmtDate(gap.start) + (gap.n > 1 ? ' – ' + fmtDate(gap.end) : '') : 'no gaps at all') + '</div></div>' +
+    '<div class="stat"><div class="n">' + Math.round(avgAns) + '</div><div class="l">answers per day</div><div class="s">on days you check in</div></div>' +
+    '<div class="stat"><div class="n">' + (t.total ? pct(t.same / t.total) + '%' : '–') + '</div><div class="l">same-day finishes</div><div class="s">full check-ins done that day</div></div></div></div>';
+}
+function notesCard(dk) {
+  const n = noteStats(dk); if (!n.count) return '';
+  let h = '<div class="card"><h3>Your notes</h3><div class="cap">' + n.count + ' note' + (n.count === 1 ? '' : 's') + ' written.</div>';
+  if (n.withAvg != null && n.withoutAvg != null && n.nWith >= 2 && n.nWithout >= 2) h += '<div class="callouts"><div class="callout"><small>📝 Days with a note</small><b>' + pct(n.withAvg) + '% avg score</b></div><div class="callout"><small>Days without</small><b>' + pct(n.withoutAvg) + '% avg score</b></div></div>';
+  if (n.top.length >= 3) h += '<div class="tg-h" style="margin-top:4px">Words you keep coming back to</div><div class="chips">' + n.top.map(x => '<div class="sk"><b>' + x.n + '×</b>' + esc(x.w) + '</div>').join('') + '</div>';
+  return h + '</div>';
+}
+function deepDives(view, r, elapsed) {
+  const dk = deepKeys(view, r); if (rowsFor(dk).length < 3) return '';
+  tr.dk = dk;
+  let h = '<div class="sect">Deep dives · ' + esc(view === 'week' ? 'all-time' : periodLabel(view, r)) + '</div>';
+  if (view === 'week') h += '<p class="note">The week view uses all your check-ins for these, so the patterns hold up.</p>';
+  return h + catCard(dk) + partsCard(dk) + keystoneCard(dk) + closeCallsCard(dk) + weekdayCard(dk) + bounceCard(dk) + extremesCard(elapsed) + ritualCard(dk) + consistencyCard(dk) + notesCard(dk);
+}
+
+/* ============================================================
+   RECAP — extra data, and the full slide list
+   ============================================================ */
+function extendRecap(R) {
+  const k = R.keys, v = R.view;
+  R.tally = { yes: 0, no: 0, wins: 0, miss: 0, blank: 0 };
+  R.data.forEach(d => { const inf = R.infos[d]; inf.qs.forEach(q => { const a = inf.a[q.id]; if (a === 1) R.tally.yes++; else if (a === 0) R.tally.no++; else { R.tally.blank++; return; } if (a === q.good) R.tally.wins++; else R.tally.miss++; }); });
+  R.cats = catRates(k);
+  R.flawless = R.rates.filter(o => o.rate === 1);
+  R.zero = R.rates.filter(o => o.w === 0);
+  R.topRuns = habitRuns(k).filter(o => o.n >= 3).slice(0, 3);
+  R.keystone = keystones(k, 4).filter(o => o.lift >= .08);
+  R.sole = soleMisses(k);
+  R.bounce = bounceBack(k);
+  R.wd = weekdayRates(k);
+  R.times = checkinTimes(k);
+  R.extreme = extremeDays(k);
+  R.gap = longestGap(k);
+  R.noteS = noteStats(k);
+  R.leap = null;
+  if (v === 'year') for (let i = 1; i < 12; i++) if (R.mon[i] != null && R.mon[i - 1] != null) { const d = R.mon[i] - R.mon[i - 1]; if (!R.leap || d > R.leap.d) R.leap = { i, d }; }
+  return R;
+}
+
+function buildSlides(R) {
+  const S = [], v = R.view, word = WORD[v], title = periodTitle(v, R.r);
+  const prevWord = v === 'week' ? 'last week' : v === 'month' ? 'last month' : 'last year';
+  let bgi = 0;
+  const add = (html, o) => S.push(Object.assign({ html, dur: 6000, bg: rcBg(bgi++) }, o || {}));
+  const avgP = pct(R.avg), C = 326.7, T = R.tally;
+  const up = R.movers[0] && R.movers[0].d >= .1 ? R.movers[0] : null;
+  const lastM = R.movers[R.movers.length - 1], dn = lastM && lastM.d <= -.1 && lastM !== up ? lastM : null;
+
+  // intro
+  S.push({ dur: 4800, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
+    '<div class="rc-kicker">Done · Recap</div><div class="rc-hero">' + esc(title) + '</div><div class="rc-title">in review</div><div class="rc-sub">Let’s see how your ' + word + ' went.</div><div class="rc-hint">Tap to continue</div>' });
+
+  // showing up
+  let viz = '';
+  if (v === 'year') viz = '<div class="rc-bar"><i style="--w:' + pct(R.done.length / Math.max(1, R.keys.length)) + '%"></i></div>';
+  else {
+    const lead = v === 'month' ? (parseKey(R.r.start).getDay() - state.settings.weekStart + 7) % 7 : 0;
+    viz = '<div class="rc-dots">' + '<i class="e"></i>'.repeat(lead) + R.keys.map((d, i) => '<i class="' + (R.infos[d].complete ? 'on' : R.infos[d].any ? 'part' : '') + '" style="--d:' + i + '"></i>').join('') + '</div>';
+  }
+  add('<div class="rc-kicker">Showing up</div><div class="rc-big">' + cnt(R.done.length) + '</div><div class="rc-title">full check-in' + (R.done.length === 1 ? '' : 's') + '</div>' + viz +
+    '<div class="rc-sub">out of ' + R.keys.length + ' days · ' + R.answers.toLocaleString() + ' answers logged</div>');
+
+  // win rate
+  let chip = '';
+  if (R.prevAvg != null) { const d = avgP - pct(R.prevAvg); chip = '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts vs ' + prevWord : d < 0 ? '▼ ' + d + ' pts vs ' + prevWord : 'Same as ' + prevWord) + '</div>'; }
+  add('<div class="rc-kicker">Habit win rate</div><div class="rc-ringwrap"><svg class="rc-ring" viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="p" cx="60" cy="60" r="52" style="--off:' + (C * (1 - R.avg)).toFixed(1) + '"/></svg><div class="rc-ringtxt">' + cnt(avgP, '%') + '</div></div>' +
+    '<div class="rc-title">of your habits won</div>' + chip + '<div class="rc-sub">' + (R.perfect ? R.perfect + ' perfect day' + (R.perfect === 1 ? '' : 's') + ' with every habit won' : 'Every day is a fresh shot at a perfect one') + '</div>');
+
+  // by the numbers
+  const tile = (n, l) => '<div><b>' + cnt(n) + '</b><small>' + l + '</small></div>';
+  add('<div class="rc-kicker">By the numbers</div><div class="rc-title">Every answer, tallied</div><div class="rc-tiles">' + tile(T.wins, 'wins') + tile(T.miss, 'misses') + tile(T.yes, 'Yes answers') + tile(T.no, 'No answers') + '</div>' +
+    '<div class="rc-sub">A win is the answer you were going for: Yes for habits to build, No for ones to avoid.' + (T.blank ? ' ' + T.blank.toLocaleString() + ' left blank.' : '') + '</div>');
+
+  // the period in color
+  if (R.data.length >= 2) {
+    let body;
+    if (v === 'year') {
+      const y = parseKey(R.r.start).getFullYear(); let cells = '';
+      // grid flows by column, so emit month-major order
+      for (let m = 0; m < 12; m++) for (let d = 1; d <= 31; d++) {
+        if (d > new Date(y, m + 1, 0).getDate()) { cells += '<i class="e"></i>'; continue; }
+        const key = y + '-' + pad(m + 1) + '-' + pad(d), inf = R.infos[key];
+        cells += '<i style="--o:' + (inf && inf.any ? (0.22 + 0.78 * inf.score).toFixed(2) : 0.1) + ';--d:' + m + '"></i>';
+      }
+      body = '<div class="rc-heat">' + cells + '</div><div class="rc-hl">' + MONTHS.map(m => '<span>' + m.charAt(0) + '</span>').join('') + '</div><div class="rc-sub">Brighter days were better days.</div>';
+    } else {
+      const lead = v === 'month' ? (parseKey(R.r.start).getDay() - state.settings.weekStart + 7) % 7 : 0, cols = v === 'month' ? 7 : 5;
+      body = '<div class="rc-cal">' + '<div class="t e0"></div>'.repeat(lead) + R.keys.map((d, i) => {
+        const inf = R.infos[d], dd = parseKey(d);
+        return '<div class="t' + (inf.any ? '' : ' e') + '" style="--d:' + i + '"><small>' + (v === 'week' ? WEEKDAYS[dd.getDay()].slice(0, 3) + ' ' : '') + dd.getDate() + '</small>' + (inf.any ? mosaic(d, cols) : '') + '</div>';
+      }).join('') + '</div><div class="rc-sub">Each square is a habit. Colored means you won it.</div>';
+    }
+    S.push({ dur: 6500, bg: rcBg(bgi++), html: '<div class="rc-kicker">At a glance</div><div class="rc-title">Your ' + word + ' in color</div>' + body });
+  }
+
+  // top habit
+  if (R.rates.length) {
+    const t = R.rates[0], rest = R.rates.slice(1, 3);
+    S.push({ dur: 6500, bg: 'linear-gradient(165deg,' + shade(t.q.color, .38) + ',' + shade(t.q.color, .72) + ')', html:
+      '<div class="rc-kicker">Your top habit</div><div class="rc-habit" style="--c:' + t.q.color + '">' + esc(habitName(t.q)) + '</div><div class="rc-big sm">' + cnt(pct(t.rate), '%') + '</div><div class="rc-sub">of the days you answered</div>' +
+      (rest.length ? '<div class="rc-list">' + rest.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 2) + '</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>' + pct(o.rate) + '%</b></div>').join('') + '</div>' : '') });
+  }
+
+  // categories
+  if (R.cats.length >= 2) {
+    const best = R.cats[0], worst = R.cats[R.cats.length - 1];
+    add('<div class="rc-kicker">By area of life</div><div class="rc-title">Where you shine</div><div class="rc-cats">' + R.cats.map(o => '<div class="rc-cat"><span class="em">' + o.c.emoji + '</span><span class="nm">' + esc(o.c.name) + '</span><b>' + pct(o.rate) + '%</b><span class="trk"><i style="--w:' + pct(o.rate) + '%"></i></span></div>').join('') + '</div>' +
+      '<div class="rc-sub">Strongest: <b>' + esc(best.c.name) + '</b> · Room to grow: <b>' + esc(worst.c.name) + '</b></div>', { dur: 7000 });
+  }
+
+  // flawless
+  if (R.flawless.length) {
+    add('<div class="rc-kicker">Flawless</div><div class="rc-title">' + R.flawless.length + ' habit' + (R.flawless.length === 1 ? '' : 's') + ' you never missed</div><div class="rc-pills">' +
+      R.flawless.slice(0, 8).map(o => '<div class="rc-pill" style="--c:' + o.q.color + '"><i></i>' + esc(habitBase(o.q)) + '</div>').join('') + '</div>' +
+      (R.flawless.length > 8 ? '<div class="rc-sub">+' + (R.flawless.length - 8) + ' more</div>' : '') + '<div class="rc-sub">Won every single time you answered it.</div>');
+  }
+
+  // overall streak, then the habit streak leaderboard
+  if (R.run >= 2) {
+    add('<div class="rc-kicker">On a roll</div><div class="rc-big">' + cnt(R.run) + '</div><div class="rc-title">days in a row</div><div class="rc-sub">' + fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd) + ', every question answered</div>' +
+      (R.topRuns.length === 1 ? '<div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.topRuns[0].q.color + '"><i></i>' + esc(habitName(R.topRuns[0].q)) + '</b><span>' + R.topRuns[0].n + ' days in a row</span></div>' : ''));
+  } else if (R.topRuns.length === 1) {
+    add('<div class="rc-kicker">On a roll</div><div class="rc-title">Streak machine</div><div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.topRuns[0].q.color + '"><i></i>' + esc(habitName(R.topRuns[0].q)) + '</b><span>' + R.topRuns[0].n + ' days in a row</span></div>');
+  }
+  if (R.topRuns.length >= 2) {
+    add('<div class="rc-kicker">Streak leaderboard</div><div class="rc-title">Your longest habit runs</div><div class="rc-list">' + R.topRuns.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 1) + '</span><span class="nm">' + esc(habitName(o.q)) + '<small>' + fmtDate(o.start) + ' → ' + fmtDate(o.end) + '</small></span><b>' + o.n + 'd</b></div>').join('') + '</div>');
+  }
+
+  // timing
+  const dowHave = R.dow.filter(x => x != null).length, monHave = R.mon.filter(x => x != null).length;
+  if (v === 'week' && R.data.length >= 2) {
+    const bd = R.bestDay, d = parseKey(bd);
+    add('<div class="rc-kicker">Your best day</div><div class="rc-hero sm">' + WEEKDAYS[d.getDay()] + '</div><div class="rc-sub">' + pct(R.infos[bd].score) + '% of your habits won, ' + fmtDate(bd) + '</div>' + rcBars(R.keys.map(d2 => R.infos[d2].any ? R.infos[d2].score : null), R.keys.map(d2 => WEEKDAYS[parseKey(d2).getDay()].charAt(0)), R.keys.indexOf(bd)));
+  } else if (v === 'month' && dowHave >= 3) {
+    const mx = Math.max(...R.dow.map(x => x == null ? -1 : x)), bi = R.dow.indexOf(mx), bd = R.bestDay;
+    add('<div class="rc-kicker">Your power day</div><div class="rc-hero sm">' + WEEKDAYS[R.dowOrder[bi]] + 's</div><div class="rc-sub">averaged ' + pct(mx) + '% · best single day: ' + fmtDate(bd) + ' (' + pct(R.infos[bd].score) + '%)</div>' + rcBars(R.dow, R.dowOrder.map(d => WEEKDAYS[d].charAt(0)), bi));
+  } else if (v === 'year' && monHave >= 3) {
+    const mx = Math.max(...R.mon.map(x => x == null ? -1 : x)), bi = R.mon.indexOf(mx);
+    add('<div class="rc-kicker">Your best month</div><div class="rc-hero sm">' + MONTHS[bi] + '</div><div class="rc-sub">You averaged ' + pct(mx) + '% that month</div>' + rcBars(R.mon, MONTHS.map(m => m.charAt(0)), bi) +
+      (R.leap && R.leap.d >= .05 ? '<div class="rc-chip">Biggest leap: ' + MONTHS[R.leap.i - 1].slice(0, 3) + ' → ' + MONTHS[R.leap.i].slice(0, 3) + ' (+' + pct(R.leap.d) + ' pts)</div>' : ''));
+  }
+
+  // best day vs toughest day
+  const ex = R.extreme;
+  if (ex.all.length >= 3 && ex.best && ex.worst && ex.best.k !== ex.worst.k) {
+    const card = (cls, label, d) => {
+      const dd = parseKey(d.k), still = cls === 'lo' ? winsList(d.k, 3) : [], note = hasNote(d.k) ? state.days[d.k].note : '';
+      return '<div class="rc-day ' + cls + '"><small>' + label + '</small><b>' + WEEKDAYS[dd.getDay()] + ', ' + fmtDate(d.k) + '</b><span>' + pct(d.inf.score) + '% · ' + d.inf.wins + ' of ' + d.inf.total + ' won</span>' +
+        (still.length ? '<em>Still won: ' + still.map(esc).join(', ') + '</em>' : '') + (note ? '<em>“' + esc(note.length > 70 ? note.slice(0, 67) + '…' : note) + '”</em>' : '') + '</div>';
+    };
+    add('<div class="rc-kicker">Highs & lows</div>' + card('hi', '🌟 Best day', ex.best) + card('lo', '🧗 Toughest day', ex.worst) + '<div class="rc-sub">Every ' + word + ' has both. You showed up for each.</div>', { dur: 7000 });
+  }
+
+  if (v !== 'week') {
+    // weekday personalities
+    const nmin = v === 'month' ? 3 : 6;
+    const wp = R.wd.map(o => {
+      const ds = o.d.map((x, i) => ({ i, rate: x.a ? x.w / x.a : 0, a: x.a })).filter(x => x.a >= nmin); if (ds.length < 3) return null;
+      const hi = ds.reduce((b, x) => x.rate > b.rate ? x : b), lo = ds.reduce((b, x) => x.rate < b.rate ? x : b);
+      return { q: o.q, hi, lo, spread: hi.rate - lo.rate };
+    }).filter(x => x && x.spread >= .3).sort((a, b) => b.spread - a.spread).slice(0, 3);
+    if (wp.length) add('<div class="rc-kicker">Weekday personalities</div><div class="rc-title">Some habits have a favorite day</div>' + wp.map(o => '<div class="rc-wp"><b>' + esc(habitName(o.q)) + '</b><div><span class="u">▲ ' + WEEKDAYS[o.hi.i] + 's ' + pct(o.hi.rate) + '%</span><span class="d">▼ ' + WEEKDAYS[o.lo.i] + 's ' + pct(o.lo.rate) + '%</span></div></div>').join(''), { dur: 7000 });
+    // weekend vs weekday habits
+    const lean = weekendLean(R.wd, v === 'month' ? 3 : 8, v === 'month' ? 8 : 20);
+    if (lean.we.length || lean.wk.length) {
+      const col = (h4, list, sign) => '<div><h4>' + h4 + '</h4>' + (list.length ? list.map(o => '<p><span>' + esc(habitBase(o.q)) + '</span><b>+' + Math.round(Math.abs(o.d) * 100) + '</b></p>').join('') : '<p><span>None stand out</span></p>') + '</div>';
+      add('<div class="rc-kicker">Weekend vs weekday</div><div class="rc-title">Two different schedules</div><div class="rc-two">' + col('🎉 Weekend habits', lean.we) + col('💼 Weekday habits', lean.wk) + '</div><div class="rc-sub">Points higher on those days than on the other days.</div>', { dur: 7000 });
+    }
+  }
+
+  // keystone
+  if (R.keystone.length) {
+    const k0 = R.keystone[0], rest = R.keystone.slice(1, 3);
+    add('<div class="rc-kicker">Keystone habit</div><div class="rc-habit" style="--c:' + k0.q.color + '">' + esc(habitName(k0.q)) + '</div><div class="rc-fromto"><span>' + pct(k0.without) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(k0.with) + '%</b></div>' +
+      '<div class="rc-sub">Your other habits win ' + pct(k0.with) + '% of the time on days you win this one, vs ' + pct(k0.without) + '% on days you miss it.</div>' +
+      (rest.length ? '<div class="rc-list">' + rest.map(o => '<div class="rc-row"><span class="rk">+</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>+' + pct(o.lift) + '</b></div>').join('') + '</div>' : ''), { dur: 7000 });
+  }
+
+  // so close
+  if (R.sole.oneAway >= 2 && R.sole.list.length) {
+    const top = R.sole.list[0], more = R.sole.list.slice(1, 3);
+    add('<div class="rc-kicker">So close</div><div class="rc-big">' + cnt(R.sole.oneAway) + '</div><div class="rc-title">days with just one miss</div><div class="rc-card"><small>Usual suspect</small><b style="--c:' + top.q.color + '"><i></i>' + esc(habitName(top.q)) + '</b><span>the only miss on ' + top.n + ' of them</span></div>' +
+      (more.length ? '<div class="rc-sub">Also: ' + more.map(o => esc(habitBase(o.q)) + ' (' + o.n + ')').join(', ') + '</div>' : ''));
+  }
+
+  // bounce back
+  if (R.bounce.ev >= 8) {
+    const base = T.wins / Math.max(1, T.wins + T.miss), bp = pct(R.bounce.rate), top = R.bounce.list[0];
+    add('<div class="rc-kicker">Bounce-back</div><div class="rc-big">' + cnt(bp, '%') + '</div><div class="rc-title">of misses were followed by a win the next day</div>' +
+      '<div class="rc-sub">' + (R.bounce.rate >= base ? 'That’s above your usual ' + pct(base) + '% win rate. You recover fast.' : 'Your usual win rate is ' + pct(base) + '%, so misses can stick. Catch them early.') + '</div>' +
+      (top && top.rate >= .5 ? '<div class="rc-card"><small>Best at bouncing back</small><b style="--c:' + top.q.color + '"><i></i>' + esc(habitName(top.q)) + '</b><span>' + pct(top.rate) + '% of the time</span></div>' : ''));
+  }
+
+  // longest break
+  if (v !== 'week' && R.gap && R.gap.n >= 2) {
+    add('<div class="rc-kicker">Comeback</div><div class="rc-big">' + cnt(R.gap.n) + '</div><div class="rc-title">days was your longest break</div><div class="rc-sub">' + fmtDate(R.gap.start) + (R.gap.n > 1 ? ' – ' + fmtDate(R.gap.end) : '') + '. And then you came right back. That’s the whole game.</div>');
+  }
+
+  // check-in ritual
+  if (R.times.hrs.length >= 3) {
+    const blocks = Array(8).fill(0); R.times.hrs.forEach(h => blocks[Math.min(7, Math.floor(h / 3))]++);
+    const mx = Math.max(...blocks), bi = blocks.indexOf(mx);
+    add('<div class="rc-kicker">Check-in ritual</div><div class="rc-hero sm">' + fmtHour(mean(R.times.hrs)) + '</div><div class="rc-title">is your usual finish time</div>' + rcBars(blocks.map(c => c / mx), ['12a', '3a', '6a', '9a', '12p', '3p', '6p', '9p'], bi) +
+      '<div class="rc-sub">' + R.times.same + ' of ' + R.times.total + ' check-ins were finished the same day</div>');
+  }
+
+  // movers
+  if (up || dn) {
+    add('<div class="rc-kicker">' + (up ? 'Glow-up' : 'Cooling off') + '</div>' +
+      (up ? '<div class="rc-title">Most improved</div><div class="rc-habit" style="--c:' + up.q.color + '">' + esc(habitName(up.q)) + '</div><div class="rc-fromto"><span>' + pct(up.from) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(up.to) + '%</b></div><div class="rc-sub">first half → second half of the ' + word + '</div>' : '') +
+      (dn ? '<div class="rc-card"><small>' + (up ? 'Cooling off' : 'Worth a look') + '</small><b style="--c:' + dn.q.color + '"><i></i>' + esc(habitName(dn.q)) + '</b><span>' + pct(dn.from) + '% → ' + pct(dn.to) + '% over the ' + word + '</span></div>' : ''), { dur: 6500 });
+  }
+
+  // room to grow
+  if (R.rates.length >= 4) {
+    const low = R.rates.slice(-3).reverse().filter(o => o.rate < R.rates[0].rate);
+    if (low.length) {
+      const w = low[0], rest = low.slice(1);
+      add('<div class="rc-kicker">Room to grow</div><div class="rc-habit" style="--c:' + w.q.color + '">' + esc(habitName(w.q)) + '</div><div class="rc-big sm">' + cnt(pct(w.rate), '%') + '</div>' +
+        '<div class="rc-sub">That’s your best shot at leveling up next ' + word + '.' + (R.zero.length ? ' ' + R.zero.length + ' habit' + (R.zero.length === 1 ? ' is' : 's are') + ' still waiting for a first win.' : '') + '</div>' +
+        (rest.length ? '<div class="rc-list">' + rest.map(o => '<div class="rc-row"><span class="rk">•</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>' + pct(o.rate) + '%</b></div>').join('') + '</div>' : ''));
+    }
+  }
+
+  // trophies
+  if (R.trophies.length) add('<div class="rc-kicker">Trophies</div><div class="rc-title">' + R.trophies.length + ' milestone' + (R.trophies.length === 1 ? '' : 's') + ' earned</div><div class="rc-badges">' + R.trophies.slice(0, 6).map(id => { const d = msDef(id); return '<div><div class="rb">' + badgeSVG(d) + '</div><span>' + esc(d.title) + '</span></div>'; }).join('') + '</div>' + (R.trophies.length > 6 ? '<div class="rc-sub">+' + (R.trophies.length - 6) + ' more in your trophy case</div>' : ''));
+
+  // notes
+  if (R.notes.length) S.push({ dur: 9000, bg: rcBg(bgi++), html: '<div class="rc-kicker">Notes to self</div><div class="rc-title">Moments you wrote down</div><div class="rc-notes">' + R.notes.map(d => '<div class="rc-note"><small>' + WEEKDAYS[parseKey(d).getDay()].slice(0, 3) + ', ' + fmtDate(d) + ' · ' + pct(R.infos[d].score) + '%</small>' + esc(state.days[d].note.length > 160 ? state.days[d].note.slice(0, 157) + '…' : state.days[d].note) + '</div>').join('') + '</div>' + (R.noteCount > 3 ? '<div class="rc-sub">You wrote ' + R.noteCount + ' notes this ' + word + '</div>' : '') });
+  const ns = R.noteS, haveSplit = ns.withAvg != null && ns.withoutAvg != null && ns.nWith >= 2 && ns.nWithout >= 2;
+  if (ns.count >= 3 && (haveSplit || ns.top.length >= 3)) {
+    add('<div class="rc-kicker">Your words</div><div class="rc-title">What your notes say</div>' +
+      (haveSplit ? '<div class="rc-tiles"><div><b>' + cnt(pct(ns.withAvg), '%') + '</b><small>avg score on days with a note</small></div><div><b>' + cnt(pct(ns.withoutAvg), '%') + '</b><small>on days without</small></div></div>' : '') +
+      (ns.top.length >= 3 ? '<div class="rc-pills">' + ns.top.slice(0, 6).map(x => '<div class="rc-pill">' + esc(x.w) + ' <b>' + x.n + '×</b></div>').join('') + '</div><div class="rc-sub">Words you keep coming back to</div>' : ''));
+  }
+
+  // awards
+  const aw = [];
+  if (R.rates[0]) aw.push(['🏆', 'MVP habit', habitName(R.rates[0].q)]);
+  if (up) aw.push(['🚀', 'Rising star', habitName(up.q)]);
+  if (R.topRuns[0]) aw.push(['🧱', 'Iron habit', habitName(R.topRuns[0].q) + ' · ' + R.topRuns[0].n + ' days']);
+  if (R.keystone[0]) aw.push(['🔑', 'Keystone', habitName(R.keystone[0].q)]);
+  if (R.bounce.list[0] && R.bounce.list[0].rate >= .6) aw.push(['🔁', 'Comeback kid', habitName(R.bounce.list[0].q)]);
+  if (R.times.hrs.length >= 3) { const a = mean(R.times.hrs); aw.push(a < 12 ? ['🐦', 'Early bird', 'Usually done by ' + fmtHour(a)] : a >= 21 ? ['🦉', 'Night owl', 'Usually done by ' + fmtHour(a)] : ['⏰', 'Steady timer', 'Usually done by ' + fmtHour(a)]); }
+  if (aw.length >= 3) add('<div class="rc-kicker">And the awards go to…</div><div class="rc-awards">' + aw.slice(0, 5).map(a => '<div class="rc-aw"><span class="em">' + a[0] + '</span><div><small>' + a[1] + '</small><b>' + esc(a[2]) + '</b></div></div>').join('') + '</div>', { dur: 7500 });
+
+  // persona
+  const P = personaOf(R);
+  add('<div class="rc-kicker">Your ' + word + ' vibe</div><div class="rc-hero sm">' + esc(P[0]) + '</div><div class="rc-sub wide">' + esc(P[1]) + '</div>');
+
+  // summary
+  const top = R.rates[0];
+  S.push({ dur: Infinity, last: true, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
+    '<div class="rc-kicker">That’s a wrap</div><div class="rc-title">' + esc(title) + '</div><div class="rc-sum"><div><b>' + R.done.length + '</b><span>check-ins</span></div><div><b>' + avgP + '%</b><span>win rate</span></div><div><b>' + R.run + '</b><span>best streak</span></div><div><b>' + R.perfect + '</b><span>perfect days</span></div></div>' +
+    (top ? '<div class="rc-card"><small>Top habit</small><b style="--c:' + top.q.color + '"><i></i>' + esc(habitName(top.q)) + '</b></div>' : '') +
+    '<div class="rc-btns"><button type="button" class="rc-btn p" data-act="rcClose">Done</button><button type="button" class="rc-btn" data-act="rcReplay">Replay</button></div>' });
+  return S;
 }
 
 /* ============================================================
@@ -1339,7 +1889,9 @@ function loadDemo() {
     });
     const skip = rnd() < 0.2 ? Math.floor(rnd() * 3) + 1 : 0, ids = state.questions.map(q => q.id);
     for (let s = 0; s < skip; s++) delete a[ids[Math.floor(rnd() * ids.length)]];
-    state.days[k] = { a, done: Object.keys(a).length === ids.length ? new Date(k + 'T21:30:00').getTime() : null };
+    const hh = 19 + Math.floor(rnd() * 5), mm = Math.floor(rnd() * 60), dd = { a, done: Object.keys(a).length === ids.length ? new Date(k + 'T' + pad(hh) + ':' + pad(mm) + ':00').getTime() : null };
+    if (rnd() < 0.18) dd.note = ['Great walk, felt amazing.', 'Rough sleep but showed up anyway.', 'Called Mom, laughed a lot.', 'Cooked dinner at home, felt great.', 'Busy day, still made time to walk.'][Math.floor(rnd() * 5)];
+    state.days[k] = dd;
   }
   const a = {}; state.questions.slice(0, 11).forEach(q => a[q.id] = rnd() < .75 ? q.good : 1 - q.good); state.days[t] = { a, done: null };
   state.milestones = null;
@@ -1350,16 +1902,16 @@ function loadDemo() {
    ============================================================ */
 if (/[?&]demo/.test(location.search)) loadDemo();
 if (/[?&]theme=/.test(location.search)) state.settings.theme = (location.search.match(/theme=(\w+)/) || [])[1] || state.settings.theme;
-const newQs = migrateSeed(state); if (newQs) save();
+const newQs = migrateSeed(state); save();
 if (!state.milestones) { state.milestones = evalMilestones(); save(); }
 applyTheme(state.settings.theme, false);
 applyOrientation();
 $('#page-checkin').classList.add('active');
 setTabIndicator();
 renderCheckin('enter');
-if (newQs) setTimeout(() => toast(newQs + ' new questions added to today'), 700);
+if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new questions') + ' added to today'), 700);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap };
+window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
 })();
