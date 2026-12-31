@@ -59,7 +59,7 @@ svg{display:block}
 .theming, .theming *{transition:background-color .4s ease,color .4s ease,border-color .4s ease,fill .4s ease,stroke .4s ease !important}
 
 #app{position:fixed;left:0;top:0;width:100%;height:100%;display:flex;flex-direction:column;background:var(--bg);overflow:hidden;
-  transform-origin:0 0;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
+  transform-origin:0 0;overflow:clip;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
 #pages{position:relative;flex:1;min-height:0}
 
 /* ---------- Pages & transitions ---------- */
@@ -675,3 +675,7 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .xp-prev img{display:block;width:100%;height:auto;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 .xp-prev.tall{background:none;box-shadow:none;overflow:visible;text-align:center}
 .xp-prev.tall img{width:auto;max-width:62%;max-height:46vh;margin:0 auto;border-radius:20px;box-shadow:var(--shadow)}
+
+/* Trends: jump back to today */
+#trToday{padding:8px 14px;font-size:12px;flex:none}
+#trToday:disabled{opacity:.9}

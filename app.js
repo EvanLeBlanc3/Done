@@ -503,6 +503,8 @@ function renderTrends(keepScroll) {
   // header
   $('#trLabel').textContent = periodLabel(view, r);
   $('#trNext').disabled = r.end >= today;
+  const tchip = $('#trToday'), here = r.start <= today && today <= r.end;   // does this page already show today?
+  tchip.textContent = here ? 'Today' : 'Back to today'; tchip.className = here ? 'chip' : 'chip link'; tchip.disabled = here;
   $('#trSub').textContent = '';
   const seg = $('#trSeg'); seg.style.setProperty('--n', 3); seg.style.setProperty('--i', ['week', 'month', 'year'].indexOf(view));
   $$('button', seg).forEach(b => b.classList.toggle('on', b.dataset.v === view));
@@ -795,10 +797,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer and note, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.7</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.9</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.7', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.9', settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -2283,6 +2285,7 @@ const actions = {
   today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
   answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
   trView: el => { tr.view = el.dataset.v; tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
+  trToday: () => { tr.anchor = todayKey(); renderTrends(); Sound.play('tick'); },
   trPrev: () => { tr.anchor = shiftAnchor(tr.view, tr.anchor, -1); renderTrends(); Sound.play('tick'); },
   trNext: () => { const n = shiftAnchor(tr.view, tr.anchor, 1); if (periodRange(tr.view, tr.anchor).end >= todayKey()) return; tr.anchor = n > todayKey() ? todayKey() : n; renderTrends(); Sound.play('tick'); },
   openDay: el => { Sound.play('tick'); openDay(el.dataset.day); },
@@ -2380,10 +2383,12 @@ function loadDemo() {
    ============================================================ */
 if (/[?&]demo/.test(location.search)) loadDemo();
 if (/[?&]theme=/.test(location.search)) state.settings.theme = (location.search.match(/theme=(\w+)/) || [])[1] || state.settings.theme;
+try { localStorage.removeItem('done.lock.v1'); } catch (e) {}   // the app lock was removed; clear any leftover PIN data
 const newQs = migrateSeed(state); save();
 if (!state.milestones) { state.milestones = evalMilestones(); save(); }
 applyTheme(state.settings.theme, false);
 applyOrientation();
+try { localStorage.removeItem('done.lock.v1'); } catch (e) {}   // clean up the old v1.8 lock setting, if any
 $('#page-checkin').classList.add('active');
 setTabIndicator();
 renderCheckin('enter');
