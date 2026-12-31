@@ -151,6 +151,7 @@ const STORE = 'done.app.v1';
 let persist = true;
 const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
 
+/* answers: 1 = Yes, 0 = No, 2 = Skip ("doesn't apply today") */
 function normalize(s) {
   const out = { v: 1, seedV: Number(s && s.seedV) || 1, seedSeen: Array.isArray(s && s.seedSeen) ? s.seedSeen.map(String) : null, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
@@ -167,7 +168,7 @@ function normalize(s) {
     Object.keys(s.days).forEach(k => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
       const d = s.days[k]; if (!d || typeof d.a !== 'object' || !d.a) return;
-      const a = {}; Object.keys(d.a).forEach(id => { const v = d.a[id]; if (v === 1 || v === 0) a[id] = v; });
+      const a = {}; Object.keys(d.a).forEach(id => { const v = d.a[id]; if (v === 1 || v === 0 || v === 2) a[id] = v; });
       const dd = { a, done: d.done || null }; if (typeof d.note === 'string' && d.note.trim()) dd.note = d.note.slice(0, 500); out.days[k] = dd;
     });
   }
@@ -193,12 +194,14 @@ try { if (navigator.storage && navigator.storage.persist) navigator.storage.pers
 const isActive = q => !(q.off.length && !q.off[q.off.length - 1].to);
 const applies = (q, k) => q.addedOn <= k && !q.off.some(r => k >= r.from && (!r.to || k < r.to));
 const dayQs = k => state.questions.filter(q => applies(q, k));
+/* A skipped question counts as answered (so the day can still be completed and streaks keep going),
+   but it's neither a win nor a miss: it's left out of the score, win rates and habit streaks. */
 function dayInfo(k) {
   const qs = dayQs(k), d = state.days[k], a = d ? d.a : {};
-  let answered = 0, wins = 0;
-  qs.forEach(q => { const v = a[q.id]; if (v === 1 || v === 0) { answered++; if (v === q.good) wins++; } });
-  const total = qs.length;
-  return { qs, a, total, answered, wins, any: answered > 0, complete: total > 0 && answered === total, score: total ? wins / total : 0, done: d && d.done };
+  let answered = 0, wins = 0, skips = 0;
+  qs.forEach(q => { const v = a[q.id]; if (v === 2) { answered++; skips++; } else if (v === 1 || v === 0) { answered++; if (v === q.good) wins++; } });
+  const total = qs.length, scorable = total - skips, complete = total > 0 && answered === total;
+  return { qs, a, total, answered, wins, skips, scorable, any: answered > skips, complete, perfect: complete && scorable > 0 && wins === scorable, score: scorable > 0 ? wins / scorable : 0, done: d && d.done };
 }
 function ensureDay(k) { return state.days[k] || (state.days[k] = { a: {}, done: null }); }
 function firstDataKey() { const ks = Object.keys(state.days).filter(k => Object.keys(state.days[k].a).length); return ks.sort()[0] || null; }
@@ -231,6 +234,7 @@ const Sound = {
     switch (name) {
       case 'yes': this.note(659, 0, .16, .16); this.note(988, .065, .24, .13); break;
       case 'no': this.note(330, 0, .22, .16, .78); break;
+      case 'skip': this.note(494, 0, .11, .1); this.note(440, .08, .16, .08); break;
       case 'clear': this.note(520, 0, .07, .08); break;
       case 'tab': this.note(760, 0, .06, .06, 1.12); break;
       case 'tick': this.note(620, 0, .05, .07); break;
@@ -349,15 +353,20 @@ function renderCheckin(anim) {
   renderNote(k); renderBanner();
   $('#checkinScroll').scrollTop = 0;
 }
+const ybCls = (q, b, v) => 'yb ' + (b === 1 ? 'yes' : b === 0 ? 'no' : 'skip') + (b === v ? ' sel ' + (b === 2 ? 'skp' : b === q.good ? 'win' : 'loss') : '');
+const rowCls = (q, v) => v === 2 ? 's' : (v === 1 || v === 0) ? (v === q.good ? 'w' : 'l') : '';
 function rowHTML(q, v, i) {
-  const has = v === 1 || v === 0, win = has && v === q.good;
-  const cls = b => (b === v ? 'sel ' + (b === q.good ? 'win' : 'loss') : '');
-  return '<div class="q ' + (has ? (win ? 'w' : 'l') : '') + '" data-id="' + esc(q.id) + '" style="--qc:' + q.color + ';--qi:' + ink(q.color) + ';--i:' + Math.min(i, 14) + '">' +
+  return '<div class="q ' + rowCls(q, v) + '" data-id="' + esc(q.id) + '" style="--qc:' + q.color + ';--qi:' + ink(q.color) + ';--i:' + Math.min(i, 14) + '">' +
     '<i class="q-bar"></i><div class="q-text">' + esc(q.text) + '</div>' +
     '<div class="yn" role="group" aria-label="' + esc(q.text) + '">' +
-    '<button type="button" class="yb yes ' + cls(1) + '" data-act="answer" data-a="1" aria-pressed="' + (v === 1) + '">Yes</button>' +
-    '<button type="button" class="yb no ' + cls(0) + '" data-act="answer" data-a="0" aria-pressed="' + (v === 0) + '">No</button>' +
+    '<button type="button" class="' + ybCls(q, 1, v) + '" data-act="answer" data-a="1" aria-pressed="' + (v === 1) + '">Yes</button>' +
+    '<button type="button" class="' + ybCls(q, 0, v) + '" data-act="answer" data-a="0" aria-pressed="' + (v === 0) + '">No</button>' +
+    '<button type="button" class="' + ybCls(q, 2, v) + '" data-act="answer" data-a="2" aria-pressed="' + (v === 2) + '" aria-label="Skip, does not apply today">Skip</button>' +
     '</div></div>';
+}
+function wonText(info) {
+  if (info.scorable <= 0) return 'Everything skipped today';
+  return info.wins + ' of ' + info.scorable + ' habits won' + (info.skips ? ' · ' + info.skips + ' skipped' : '');
 }
 function updateProgress(info, animate) {
   const ring = $('#ring'), C = 125.66;
@@ -370,9 +379,9 @@ function updateProgress(info, animate) {
     const when = t ? t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
     if (!foot.querySelector('.logged')) {
       foot.innerHTML = '<div class="logged"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3.2 3.2L16.5 9"/></svg><div><b>Check-in logged</b><span>' +
-        info.wins + ' of ' + info.total + ' habits won' + (when ? ' · ' + when : '') + '</span></div></div>';
-    } else foot.querySelector('span').textContent = info.wins + ' of ' + info.total + ' habits won' + (when ? ' · ' + when : '');
-  } else foot.innerHTML = info.total ? '<div class="hint">Tap an answer again to clear it</div>' : '';
+        wonText(info) + (when ? ' · ' + when : '') + '</span></div></div>';
+    } else foot.querySelector('span').textContent = wonText(info) + (when ? ' · ' + when : '');
+  } else foot.innerHTML = info.total ? '<div class="hint">Tap an answer again to clear it.<br>“Skip” means it doesn’t apply today.</div>' : '';
 }
 function burst() {
   const ring = $('#ring'); const cols = PALETTE.filter((_, i) => i % 2 === 0);
@@ -393,17 +402,17 @@ function setAnswer(row, val) {
   if (!after.complete) day.done = null;
   save();
   // repaint row in place
-  const v = cleared ? undefined : val, has = v === 1 || v === 0;
-  row.classList.toggle('w', has && v === q.good); row.classList.toggle('l', has && v !== q.good);
+  const v = cleared ? undefined : val;
+  row.className = 'q ' + rowCls(q, v);
   $$('.yb', row).forEach(b => {
     const bv = Number(b.dataset.a), sel = bv === v;
-    b.className = 'yb ' + (bv ? 'yes' : 'no') + (sel ? ' sel ' + (bv === q.good ? 'win' : 'loss') : '');
+    b.className = ybCls(q, bv, v);
     b.setAttribute('aria-pressed', sel);
     if (sel) { void b.offsetWidth; b.classList.add('pop'); }
   });
   updateProgress(after, true);
   if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250); }
-  else Sound.play(val === 1 ? 'yes' : 'no');
+  else Sound.play(val === 1 ? 'yes' : val === 0 ? 'no' : 'skip');
 }
 function changeDay(delta) {
   const today = todayKey(), nk = addDays(viewKey, delta);
@@ -448,7 +457,7 @@ function periodLabel(view, r) {
 
 function mosaic(k, cols, qsOverride) {
   const info = dayInfo(k), qs = qsOverride || info.qs;
-  const cells = qs.map(q => { const v = info.a[q.id]; return v === 1 || v === 0 ? (v === q.good ? '<i style="background:' + q.color + '"></i>' : '<i class="l"></i>') : '<i class="n"></i>'; }).join('');
+  const cells = qs.map(q => { const v = info.a[q.id]; return v === 2 ? '<i class="s"></i>' : v === 1 || v === 0 ? (v === q.good ? '<i style="background:' + q.color + '"></i>' : '<i class="l"></i>') : '<i class="n"></i>'; }).join('');
   return '<div class="mosaic" style="--cols:' + cols + '">' + cells + '</div>';
 }
 
@@ -466,11 +475,12 @@ function habitStreaks() {
   if (!first) return res;
   state.questions.filter(isActive).forEach(q => {
     let cur = 0, k = today;
-    const st = d => { const rec = state.days[d]; if (!rec || !applies(q, d)) return null; const v = rec.a[q.id]; return v === 1 || v === 0 ? (v === q.good ? 1 : 0) : null; };
+    // 1 = win, 0 = miss, 2 = skipped (doesn't break a streak or add to it), null = blank
+    const st = d => { const rec = state.days[d]; if (!rec || !applies(q, d)) return null; const v = rec.a[q.id]; return v === 2 ? 2 : v === 1 || v === 0 ? (v === q.good ? 1 : 0) : null; };
     if (st(k) === null) k = addDays(k, -1);
-    while (k >= first && st(k) === 1) { cur++; k = addDays(k, -1); }
+    while (k >= first) { const s = st(k); if (s === 1) cur++; else if (s !== 2) break; k = addDays(k, -1); }
     let best = 0, run = 0;
-    for (let d = first; d <= today; d = addDays(d, 1)) { if (st(d) === 1) { run++; best = Math.max(best, run); } else run = 0; }
+    for (let d = first; d <= today; d = addDays(d, 1)) { const s = st(d); if (s === 1) { run++; best = Math.max(best, run); } else if (s !== 2) run = 0; }
     res.push({ q, cur, best });
   });
   return res;
@@ -502,7 +512,7 @@ function renderTrends(keepScroll) {
   const totalDataDays = Object.keys(state.days).filter(k => Object.keys(state.days[k].a).length).length;
   const sc = overallStreaks();
   const done = elapsed.filter(k => infos[k].complete).length;
-  const perfect = elapsed.filter(k => infos[k].complete && infos[k].wins === infos[k].total).length;
+  const perfect = elapsed.filter(k => infos[k].perfect).length;
   const avg = withData.length ? mean(withData.map(k => infos[k].score)) : null;
   const periodWord = view === 'week' ? 'week' : view === 'month' ? 'month' : 'year';
 
@@ -585,7 +595,7 @@ function renderTrends(keepScroll) {
   // --- Habit board ---
   const rates = habitRates(elapsed).sort((a, b) => b.rate - a.rate || b.a - a.a);
   if (rates.length) {
-    h += '<div class="card"><h3>Habit scoreboard</h3><div class="cap">Share of answered days you won each habit this ' + periodWord + '.</div>';
+    h += '<div class="card"><h3>Habit scoreboard</h3><div class="cap">Share of answered days you won each habit this ' + periodWord + '. Skipped days don’t count.</div>';
     if (rates.length > 3) {
       const best = rates[0], worst = rates[rates.length - 1];
       h += '<div class="callouts"><div class="callout" style="--c:' + best.q.color + '"><small>🏆 Strongest</small><b><i></i>' + esc(labelOf(best.q)) + '</b></div>' +
@@ -715,6 +725,7 @@ function moveQ(id, dir) {
 /* ---------- sheets ---------- */
 function openSheet(html) {
   const root = $('#sheets');
+  root.classList.toggle('top', !!(typeof rc !== 'undefined' && rc.open));   // sit above the recap player when opened from it
   root.innerHTML = '<div class="backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>' + html + '</div>';
   void root.offsetWidth; root.classList.add('open');
   return $('.sheet', root);
@@ -722,7 +733,7 @@ function openSheet(html) {
 function closeSheet() {
   const root = $('#sheets'); root.classList.remove('open');
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  setTimeout(() => { if (!root.classList.contains('open')) root.innerHTML = ''; }, 450);
+  setTimeout(() => { if (!root.classList.contains('open')) { root.innerHTML = ''; root.classList.remove('top'); } }, 450);
 }
 function questionSheet(id) {
   const q = id ? state.questions.find(x => x.id === id) : null;
@@ -784,10 +795,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer and note, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.6</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.7</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.6', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '1.7', settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -910,13 +921,13 @@ function evalMilestones() {
   let run = 0, total = 0, perfect = 0; const hr = {};
   for (let k = first; k <= today; k = addDays(k, 1)) {
     const inf = dayInfo(k), rec = state.days[k];
-    if (inf.complete) { run++; total++; if (inf.wins === inf.total) perfect++; } else run = 0;
+    if (inf.complete) { run++; total++; if (inf.perfect) perfect++; } else run = 0;
     STREAK_MS.forEach(a => { if (run >= a[0] && !out['streak:' + a[0]]) out['streak:' + a[0]] = k; });
     TOTAL_MS.forEach(a => { if (total >= a[0] && !out['total:' + a[0]]) out['total:' + a[0]] = k; });
     PERFECT_MS.forEach(a => { if (perfect >= a[0] && !out['perfect:' + a[0]]) out['perfect:' + a[0]] = k; });
     state.questions.forEach(q => {
       const v = rec && applies(q, k) ? rec.a[q.id] : undefined;
-      hr[q.id] = (v === 1 || v === 0) && v === q.good ? (hr[q.id] || 0) + 1 : 0;
+      if (v !== 2) hr[q.id] = (v === 1 || v === 0) && v === q.good ? (hr[q.id] || 0) + 1 : 0;   // a skipped day neither adds to nor breaks a habit streak
       HABIT_MS.forEach(a => { const id = 'habit:' + q.id + ':' + a[0]; if (hr[q.id] >= a[0] && !out[id]) out[id] = k; });
     });
   }
@@ -935,7 +946,7 @@ function checkMilestones(celebrate) {
 }
 function allTimeCounts() {
   let total = 0, perfect = 0;
-  Object.keys(state.days).forEach(k => { const i = dayInfo(k); if (i.complete) { total++; if (i.wins === i.total) perfect++; } });
+  Object.keys(state.days).forEach(k => { const i = dayInfo(k); if (i.complete) { total++; if (i.perfect) perfect++; } });
   return { total, perfect };
 }
 
@@ -1069,7 +1080,7 @@ function buildRecap(view, anchor) {
   const infos = {}; keys.forEach(k => infos[k] = dayInfo(k));
   const data = keys.filter(k => infos[k].any), R = { view, r, id: recapId(view, r), keys, infos, data };
   R.done = keys.filter(k => infos[k].complete);
-  R.perfect = keys.filter(k => infos[k].complete && infos[k].wins === infos[k].total).length;
+  R.perfect = keys.filter(k => infos[k].perfect).length;
   R.answers = data.reduce((s, k) => s + infos[k].answered, 0);
   R.avg = data.length ? mean(data.map(k => infos[k].score)) : null;
   const pr = periodRange(view, shiftAnchor(view, r.start, -1)), pd = rangeKeys(pr.start, pr.end).filter(k => k <= today && dayInfo(k).any);
@@ -1080,7 +1091,7 @@ function buildRecap(view, anchor) {
   keys.forEach(k => { if (infos[k].complete) { run++; if (run > best) { best = run; end = k; } } else run = 0; });
   R.run = best; R.runEnd = end; R.runStart = best ? addDays(end, -(best - 1)) : null;
   let hb = null;
-  state.questions.forEach(q => { let n = 0; keys.forEach(k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; if ((v === 1 || v === 0) && v === q.good) { n++; if (!hb || n > hb.n) hb = { q, n }; } else n = 0; }); });
+  state.questions.forEach(q => { let n = 0; keys.forEach(k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; if (v === 2) return; if ((v === 1 || v === 0) && v === q.good) { n++; if (!hb || n > hb.n) hb = { q, n }; } else n = 0; }); });
   R.habitRun = hb;
   R.bestDay = data.reduce((b, k) => !b || infos[k].score > infos[b].score ? k : b, null);
   const ws = state.settings.weekStart, byDow = Array.from({ length: 7 }, () => []), byMon = Array.from({ length: 12 }, () => []);
@@ -1133,6 +1144,7 @@ function openRecap(view, anchor) {
   const root = $('#recap');
   root.innerHTML = '<div class="rc-bg"></div><div class="rc-bg"></div><i class="rc-blob a"></i><i class="rc-blob b"></i><i class="rc-blob c"></i>' +
     '<div class="rc-prog">' + rc.slides.map(() => '<i><b></b></i>').join('') + '</div>' +
+    '<button type="button" class="rc-share" data-act="rcShare" aria-label="Save this slide as a photo"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 016.5 6h1.2l1.1-1.6A1.5 1.5 0 0110 3.8h4a1.5 1.5 0 011.2.6L16.3 6h1.2A2.5 2.5 0 0120 8.5v8a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></button>' +
     '<button type="button" class="rc-x" data-act="rcClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
     '<div class="rc-stage"></div><div class="rc-zone l"></div><div class="rc-zone r"></div>';
   root.classList.add('open');
@@ -1155,7 +1167,7 @@ function showSlide(i, init) {
   $$('.rc-prog i', root).forEach((p, j) => { const b = $('b', p); b.style.transform = 'scaleX(' + (j < i ? 1 : 0) + ')'; });
   // background cross-fade
   const L = $$('.rc-bg', root); rc.f = 1 - rc.f; const nw = L[rc.f], old = L[1 - rc.f];
-  if (!init) { nw.style.background = s.bg; nw.style.zIndex = 2; old.style.zIndex = 1; void nw.offsetWidth; nw.classList.add('on'); clearTimeout(old._t); old._t = setTimeout(() => old.classList.remove('on'), 560); } else rc.f = 0;
+  if (!init) { nw.style.background = s.bg; nw.style.zIndex = 2; old.style.zIndex = 1; void nw.offsetWidth; nw.classList.add('on'); clearTimeout(nw._t); clearTimeout(old._t); old._t = setTimeout(() => old.classList.remove('on'), 560); } else rc.f = 0;
   rc.counters.forEach(cancelAnimationFrame); rc.counters = [];
   $$('.cnt', st).forEach(el => countUp(el));
   if (!init) Sound.play(s.last ? 'done' : 'tick');
@@ -1169,7 +1181,8 @@ function countUp(el) {
 function rcLoop(t) {
   if (!rc.open) return;
   const dt = t - rc.last; rc.last = t;
-  if (!rc.paused && !document.hidden && rc.dur !== Infinity) {
+  const hold = rc.paused || document.hidden || $('#sheets').classList.contains('open');   // pause while a finger is down or the save-photo sheet is open
+  if (!hold && rc.dur !== Infinity) {
     rc.el += Math.min(dt, 80);
     const b = $$('.rc-prog i b')[rc.i]; if (b) b.style.transform = 'scaleX(' + clamp(rc.el / rc.dur, 0, 1) + ')';
     if (rc.el >= rc.dur && rc.i < rc.slides.length - 1) showSlide(rc.i + 1);
@@ -1200,7 +1213,7 @@ const catOf = q => CATS.find(c => c.ids.includes(q.id)) || OTHER_CAT;
 const fmtHour = h => { let H = Math.floor(h), M = Math.round((h - H) * 60); if (M === 60) { H++; M = 0; } const ap = H >= 12 && H < 24 ? 'PM' : 'AM'; return (H % 12 === 0 ? 12 : H % 12) + ':' + pad(M) + ' ' + ap; };
 const STOP = new Set('a about after all also am an and any are as at be because been but by can could day did do for from get got had has have he her him his how i if in into is it its just like me more my not now of on one or our out so some than that the their them then there they this to too up us very was we were what when which who will with would you your today yesterday really still felt feel made make went going took had'.split(' '));
 
-// one row per day that has answers: { k, dow, m: { questionId: 1 (win) | 0 (miss) }, n }
+// one row per day that has answers: { k, dow, m: { questionId: 1 (win) | 0 (miss) }, n }   (skipped questions are left out)
 function rowsFor(keys) {
   const rows = [];
   keys.forEach(k => {
@@ -1287,13 +1300,14 @@ function checkinTimes(keys) {
   });
   return { hrs, same, total };
 }
-// longest win-run per habit inside a range
+// longest win-run per habit inside a range (a skipped day neither extends nor breaks a run)
 function habitRuns(keys) {
   const res = [];
   state.questions.forEach(q => {
     let run = 0, best = 0, bEnd = null;
     keys.forEach(k => {
       const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined;
+      if (v === 2) return;
       if ((v === 1 || v === 0) && v === q.good) { run++; if (run > best) { best = run; bEnd = k; } } else run = 0;
     });
     if (best) res.push({ q, n: best, end: bEnd, start: addDays(bEnd, -(best - 1)) });
@@ -1313,7 +1327,7 @@ function dayParts(keys) {
   return parts.map(p => Object.assign(p, { rate: p.a ? p.w / p.a : 0 }));
 }
 function extremeDays(keys) {
-  const all = keys.map(k => ({ k, inf: dayInfo(k) })).filter(d => d.inf.answered >= Math.max(3, Math.ceil(d.inf.total * .5)));
+  const all = keys.map(k => ({ k, inf: dayInfo(k) })).filter(d => d.inf.any && d.inf.answered >= Math.max(3, Math.ceil(d.inf.total * .5)));
   const sorted = all.slice().sort((a, b) => b.inf.score - a.inf.score || (a.k < b.k ? 1 : -1));
   return { all, best: sorted[0] || null, worst: sorted[sorted.length - 1] || null, best3: sorted.slice(0, 3), worst3: sorted.slice(-3).reverse() };
 }
@@ -1410,13 +1424,13 @@ function hxPanel(q) {
   const per = habitRates(past).find(o => o.q.id === q.id), all = habitRates(allKeys).find(o => o.q.id === q.id);
   const stk = habitStreaks().find(s => s.q.id === q.id) || { cur: 0, best: 0 };
   const cat = catOf(q);
-  const st = k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; return v === 1 || v === 0 ? (v === q.good ? 'w' : 'l') : 'n'; };
+  const st = k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; return v === 2 ? 's' : v === 1 || v === 0 ? (v === q.good ? 'w' : 'l') : 'n'; };
   const stat = (n, l) => '<div class="hx-s"><b>' + n + '</b><span>' + l + '</span></div>';
   let h = '<div class="hx-head"><i></i><div><b>' + esc(habitBase(q)) + '</b><small>' + cat.emoji + ' ' + esc(cat.name) + (q.good === 0 ? ' · a win is a No' : '') + '</small></div></div>';
   h += '<div class="hx-stats">' + stat(per ? pct(per.rate) + '%' : '–', 'this ' + view) + stat(all ? pct(all.rate) + '%' : '–', 'all-time') + stat(stk.cur, 'streak now') + stat(stk.best, 'best streak') + '</div>';
   if (view === 'year') {
     const byM = Array.from({ length: 12 }, () => ({ a: 0, w: 0 }));
-    past.forEach(k => { const s = st(k); if (s === 'n') return; const m = parseKey(k).getMonth(); byM[m].a++; if (s === 'w') byM[m].w++; });
+    past.forEach(k => { const s = st(k); if (s === 'n' || s === 's') return; const m = parseKey(k).getMonth(); byM[m].a++; if (s === 'w') byM[m].w++; });
     const rt = byM.map(o => o.a ? o.w / o.a : null), mx = Math.max(...rt.map(x => x == null ? -1 : x));
     h += '<div class="hx-t">Month by month</div><div class="bars hx-bars">' + rt.map((v, i) => '<div class="bar' + (v != null && v === mx ? ' best' : '') + '"><em>' + (v == null ? '' : pct(v)) + '</em><i style="height:' + (v == null ? 4 : 10 + v * 62) + 'px;opacity:' + (v === mx ? 1 : .55) + '"></i><span>' + MONTHS[i].charAt(0) + '</span></div>').join('') + '</div>';
   } else {
@@ -1521,7 +1535,7 @@ function bounceCard(dk) {
 }
 function extremesCard(keys) {
   const ex = extremeDays(keys), n = Math.min(3, Math.floor(ex.all.length / 2)); if (n < 1) return '';
-  const row = d => { const dd = parseKey(d.k); return '<button type="button" class="dl" data-act="openDay" data-day="' + d.k + '"><div class="dd"><b>' + WEEKDAYS[dd.getDay()].slice(0, 3) + '</b><span>' + dd.getDate() + '</span></div><div class="dt"><b>' + pct(d.inf.score) + '%</b><small>' + d.inf.wins + ' of ' + d.inf.total + ' won · ' + fmtDate(d.k) + '</small></div>' + (hasNote(d.k) ? '<em class="ndot" style="margin:0 0 0 auto"></em>' : '') + '</button>'; };
+  const row = d => { const dd = parseKey(d.k); return '<button type="button" class="dl" data-act="openDay" data-day="' + d.k + '"><div class="dd"><b>' + WEEKDAYS[dd.getDay()].slice(0, 3) + '</b><span>' + dd.getDate() + '</span></div><div class="dt"><b>' + pct(d.inf.score) + '%</b><small>' + d.inf.wins + ' of ' + d.inf.scorable + ' won · ' + fmtDate(d.k) + '</small></div>' + (hasNote(d.k) ? '<em class="ndot" style="margin:0 0 0 auto"></em>' : '') + '</button>'; };
   return '<div class="card"><h3>Best & toughest days</h3><div class="cap">Tap a day to open it.</div><div class="tg-h" style="margin-top:0">🌟 Best days</div>' + ex.best3.slice(0, n).map(row).join('') + '<div class="tg-h">🧗 Toughest days</div>' + ex.worst3.slice(0, n).map(row).join('') + '</div>';
 }
 function ritualCard(dk) {
@@ -1564,8 +1578,8 @@ function deepDives(view, r, elapsed) {
    ============================================================ */
 function extendRecap(R) {
   const k = R.keys, v = R.view;
-  R.tally = { yes: 0, no: 0, wins: 0, miss: 0, blank: 0 };
-  R.data.forEach(d => { const inf = R.infos[d]; inf.qs.forEach(q => { const a = inf.a[q.id]; if (a === 1) R.tally.yes++; else if (a === 0) R.tally.no++; else { R.tally.blank++; return; } if (a === q.good) R.tally.wins++; else R.tally.miss++; }); });
+  R.tally = { yes: 0, no: 0, wins: 0, miss: 0, blank: 0, skip: 0 };
+  R.data.forEach(d => { const inf = R.infos[d]; inf.qs.forEach(q => { const a = inf.a[q.id]; if (a === 1) R.tally.yes++; else if (a === 0) R.tally.no++; else if (a === 2) { R.tally.skip++; return; } else { R.tally.blank++; return; } if (a === q.good) R.tally.wins++; else R.tally.miss++; }); });
   R.cats = catRates(k);
   R.flawless = R.rates.filter(o => o.rate === 1);
   R.zero = R.rates.filter(o => o.w === 0);
@@ -1615,7 +1629,7 @@ function buildSlides(R) {
   // by the numbers
   const tile = (n, l) => '<div><b>' + cnt(n) + '</b><small>' + l + '</small></div>';
   add('<div class="rc-kicker">By the numbers</div><div class="rc-title">Every answer, tallied</div><div class="rc-tiles">' + tile(T.wins, 'wins') + tile(T.miss, 'misses') + tile(T.yes, 'Yes answers') + tile(T.no, 'No answers') + '</div>' +
-    '<div class="rc-sub">A win is the answer you were going for: Yes for habits to build, No for ones to avoid.' + (T.blank ? ' ' + T.blank.toLocaleString() + ' left blank.' : '') + '</div>');
+    '<div class="rc-sub">A win is the answer you were going for: Yes for habits to build, No for ones to avoid.' + (T.skip ? ' ' + T.skip.toLocaleString() + ' skipped.' : '') + (T.blank ? ' ' + T.blank.toLocaleString() + ' left blank.' : '') + '</div>');
 
   // the period in color
   if (R.data.length >= 2) {
@@ -1691,7 +1705,7 @@ function buildSlides(R) {
   if (ex.all.length >= 3 && ex.best && ex.worst && ex.best.k !== ex.worst.k) {
     const card = (cls, label, d) => {
       const dd = parseKey(d.k), still = cls === 'lo' ? winsList(d.k, 3) : [], note = hasNote(d.k) ? state.days[d.k].note : '';
-      return '<div class="rc-day ' + cls + '"><small>' + label + '</small><b>' + WEEKDAYS[dd.getDay()] + ', ' + fmtDate(d.k) + '</b><span>' + pct(d.inf.score) + '% · ' + d.inf.wins + ' of ' + d.inf.total + ' won</span>' +
+      return '<div class="rc-day ' + cls + '"><small>' + label + '</small><b>' + WEEKDAYS[dd.getDay()] + ', ' + fmtDate(d.k) + '</b><span>' + pct(d.inf.score) + '% · ' + d.inf.wins + ' of ' + d.inf.scorable + ' won</span>' +
         (still.length ? '<em>Still won: ' + still.map(esc).join(', ') + '</em>' : '') + (note ? '<em>“' + esc(note.length > 70 ? note.slice(0, 67) + '…' : note) + '”</em>' : '') + '</div>';
     };
     add('<div class="rc-kicker">Highs & lows</div>' + card('hi', '🌟 Best day', ex.best) + card('lo', '🧗 Toughest day', ex.worst) + '<div class="rc-sub">Every ' + word + ' has both. You showed up for each.</div>', { dur: 7000 });
@@ -1804,12 +1818,32 @@ function buildSlides(R) {
 }
 
 /* ============================================================
-   SAVE YOUR MOSAIC AS A PHOTO (week / month / year)
+   SAVE PICTURES TO PHOTOS
    Draws the picture on a canvas, then hands it to the iPhone share
    sheet ("Save Image" puts it in Photos). Falls back to a download.
+   Used for the week / month / year mosaic AND for single recap slides.
    ============================================================ */
-const xp = { url: null, file: null, name: '', view: 'week' };
+const xp = { url: null, file: null, name: '', title: 'Done' };
 const XP_FONT = 'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif';
+
+function showPhotoSheet(blob, name, heading, sub, tall) {
+  if (xp.url) URL.revokeObjectURL(xp.url);
+  xp.url = URL.createObjectURL(blob); xp.name = name; xp.title = heading;
+  try { xp.file = new File([blob], name, { type: 'image/png' }); } catch (e) { xp.file = null; }
+  openSheet('<h2>' + esc(heading) + '</h2><p class="sub">' + sub + '</p>' +
+    '<div class="xp-prev' + (tall ? ' tall' : '') + '"><img id="xpImg" alt="' + esc(heading) + '" src="' + xp.url + '"></div>' +
+    '<div class="btns"><button type="button" class="btn primary" data-act="xpSave">' + icoDown + 'Save to Photos</button><button type="button" class="btn" data-act="closeSheet">Done</button></div>' +
+    '<div class="meta">Tip: you can also press and hold the picture, then tap Add to Photos.</div>');
+  Sound.play('add');
+}
+async function savePhoto() {
+  try {
+    if (xp.file && navigator.canShare && navigator.canShare({ files: [xp.file] })) { await navigator.share({ files: [xp.file], title: xp.title }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try {
+    const a = document.createElement('a'); a.href = xp.url; a.download = xp.name; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500); toast('Picture downloaded');
+  } catch (e) { toast('Press and hold the picture to save it'); }
+}
 
 function themeColors() {
   const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
@@ -1824,6 +1858,7 @@ function xpText(g, s, x, y, size, weight, color, align) {
 }
 function xpCell(g, th, inf, q, x, y, s) {
   const v = inf && inf.a ? inf.a[q.id] : undefined;
+  if (v === 2) { g.strokeStyle = th.loss; g.lineWidth = 3; xpRound(g, x + 1.5, y + 1.5, s - 3, s - 3, s * .24); g.stroke(); return; }   // skipped: hollow
   let c = th.track, a = 1;
   if (v === 1 || v === 0) { if (v === q.good) c = q.color; else { c = th.loss; a = .85; } }
   g.globalAlpha = a; g.fillStyle = c; xpRound(g, x, y, s, s, s * .24); g.fill(); g.globalAlpha = 1;
@@ -1884,7 +1919,7 @@ function planYear(iw, th, r, today, keys) {
 function renderMosaicCanvas(view, r) {
   const th = themeColors(), W = 1080, HD = 330, P = 40, today = todayKey();
   const keys = rangeKeys(r.start, r.end), elapsed = keys.filter(k => k <= today), infos = {}; elapsed.forEach(k => infos[k] = dayInfo(k));
-  const data = elapsed.filter(k => infos[k].any), done = elapsed.filter(k => infos[k].complete).length, perfect = elapsed.filter(k => infos[k].complete && infos[k].wins === infos[k].total).length;
+  const data = elapsed.filter(k => infos[k].any), done = elapsed.filter(k => infos[k].complete).length, perfect = elapsed.filter(k => infos[k].perfect).length;
   const avg = data.length ? mean(data.map(k => infos[k].score)) : 0, iw = W - 2 * P - 72;
   const plan = (view === 'week' ? planWeek : view === 'month' ? planMonth : planYear)(iw, th, r, today, keys);
   const panelY = HD + 44, panelH = plan.h + 72, legendY = panelY + panelH + 62, H = legendY + 150;
@@ -1916,6 +1951,7 @@ function renderMosaicCanvas(view, r) {
     [PALETTE[0], PALETTE[9], PALETTE[18]].forEach((c, i) => { g.fillStyle = c; xpRound(g, x + i * 22, ly, 20, 30, 6); g.fill(); });
     xpText(g, 'Won', x + 74, ly + 23, 26, 700, th.muted, 'left'); x += 74 + 70;
     g.globalAlpha = .85; g.fillStyle = th.loss; xpRound(g, x, ly, 30, 30, 8); g.fill(); g.globalAlpha = 1; xpText(g, 'Missed', x + 42, ly + 23, 26, 700, th.muted, 'left'); x += 42 + 110;
+    g.strokeStyle = th.loss; g.lineWidth = 3; xpRound(g, x + 1.5, ly + 1.5, 27, 27, 7); g.stroke(); xpText(g, 'Skipped', x + 42, ly + 23, 26, 700, th.muted, 'left'); x += 42 + 128;
     g.fillStyle = th.track; xpRound(g, x, ly, 30, 30, 8); g.fill(); xpText(g, 'Unanswered', x + 42, ly + 23, 26, 700, th.muted, 'left');
   }
   xpText(g, 'Made with Done', P + 6, ly + 100, 28, 800, th.text, 'left');
@@ -1930,23 +1966,311 @@ function exportMosaic(view, anchor) {
   const name = 'Done-' + view + '-' + (view === 'week' ? r.start : view === 'month' ? r.start.slice(0, 7) : r.start.slice(0, 4)) + '.png';
   cv.toBlob(blob => {
     if (!blob) { toast('Couldn’t make the picture'); return; }
-    if (xp.url) URL.revokeObjectURL(xp.url);
-    xp.url = URL.createObjectURL(blob); xp.name = name; xp.view = view;
-    try { xp.file = new File([blob], name, { type: 'image/png' }); } catch (e) { xp.file = null; }
-    openSheet('<h2>Your ' + view + ' mosaic</h2><p class="sub">Tap <b>Save to Photos</b>, then choose <b>Save Image</b> in the menu that appears.</p>' +
-      '<div class="xp-prev"><img id="xpImg" alt="Your ' + view + ' mosaic" src="' + xp.url + '"></div>' +
-      '<div class="btns"><button type="button" class="btn primary" data-act="xpSave">' + icoDown + 'Save to Photos</button><button type="button" class="btn" data-act="closeSheet">Done</button></div>' +
-      '<div class="meta">Tip: you can also press and hold the picture, then tap Add to Photos.</div>');
-    Sound.play('add');
+    showPhotoSheet(blob, name, 'Your ' + view + ' mosaic', 'Tap <b>Save to Photos</b>, then choose <b>Save Image</b> in the menu that appears.', false);
   }, 'image/png');
 }
-async function saveMosaic() {
-  try {
-    if (xp.file && navigator.canShare && navigator.canShare({ files: [xp.file] })) { await navigator.share({ files: [xp.file], title: 'Done ' + xp.view }); return; }
-  } catch (e) { if (e && e.name === 'AbortError') return; }
-  try {
-    const a = document.createElement('a'); a.href = xp.url; a.download = xp.name; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500); toast('Picture downloaded');
-  } catch (e) { toast('Press and hold the picture to save it'); }
+
+/* ============================================================
+   SAVE A RECAP SLIDE AS A PICTURE (1080 x 1920, story-sized)
+   Each slide's content is read back out of its own HTML and redrawn on a canvas,
+   so what you save always matches what you see in the recap.
+   ============================================================ */
+const SW = 1080, SH = 1920, CW = 920;
+const mg = document.createElement('canvas').getContext('2d');   // measuring context
+let SHARE_IMGS = new Map();
+const setFont = (g, size, weight) => { g.font = weight + ' ' + size + 'px ' + XP_FONT; };
+const styleVar = (el, name) => { const m = (el.getAttribute('style') || '').match(new RegExp(name + '\\s*:\\s*([^;]+)')); return m ? m[1].trim() : ''; };
+const txt = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
+const ownText = el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\s+/g, ' ').trim();
+const fillRR = (g, x, y, w, h, r, color) => { g.save(); g.fillStyle = color; xpRound(g, x, y, w, h, r); g.fill(); g.restore(); };
+
+function wrapLines(g, text, maxW) {
+  const words = String(text).split(/\s+/).filter(Boolean), lines = []; let cur = '';
+  words.forEach(w => {
+    if (!cur) {
+      if (g.measureText(w).width <= maxW) { cur = w; return; }
+      let piece = ''; for (const ch of w) { if (g.measureText(piece + ch).width > maxW && piece) { lines.push(piece); piece = ch; } else piece += ch; } cur = piece; return;
+    }
+    const t = cur + ' ' + w;
+    if (g.measureText(t).width <= maxW) cur = t; else { lines.push(cur); cur = w; }
+  });
+  if (cur) lines.push(cur); return lines;
+}
+// text block. draw(g, y, x, align) — x/align are optional (defaults: centered on the page)
+function tb(text, size, weight, o) {
+  o = o || {}; const maxW = o.maxW || CW, lh = (o.lh || 1.2) * size;
+  setFont(mg, size, weight); const lines = wrapLines(mg, text, maxW), widest = Math.max(0, ...lines.map(l => mg.measureText(l).width));
+  return { h: lines.length * lh, lines, widest, size, lh, draw(g, y, ax, al) {
+    g.save(); setFont(g, size, weight); g.fillStyle = o.color || '#fff'; g.globalAlpha = o.alpha == null ? 1 : o.alpha; g.textAlign = al || 'center'; g.textBaseline = 'alphabetic';
+    if (!o.noShadow) { g.shadowColor = 'rgba(0,0,0,.2)'; g.shadowBlur = 24; g.shadowOffsetY = 4; }
+    const x = ax == null ? SW / 2 : ax;
+    lines.forEach((ln, i) => g.fillText(ln, x, y + i * lh + (lh - size) / 2 + size * .82));
+    g.restore(); } };
+}
+function kickerB(text) {
+  const size = 36, sp = size * .16;
+  return { h: 60, draw(g, y) {
+    g.save(); setFont(g, size, 800); g.fillStyle = '#fff'; g.globalAlpha = .82; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    const chars = Array.from(text.toUpperCase()), ws = chars.map(c => g.measureText(c).width), w = ws.reduce((a, b) => a + b + sp, -sp); let x = SW / 2 - w / 2;
+    chars.forEach((c, i) => { g.fillText(c, x, y + 42); x += ws[i] + sp; }); g.restore(); } };
+}
+function heroB(text, base) { let size = base; setFont(mg, size, 900); while (size > 64 && mg.measureText(text).width > CW) { size -= 4; setFont(mg, size, 900); } return tb(text, size, 900, { lh: 1.05, maxW: CW }); }
+function chipB(text) {
+  setFont(mg, 40, 800); const w = mg.measureText(text).width + 80;
+  return { h: 88, draw(g, y) { fillRR(g, SW / 2 - w / 2, y, w, 88, 44, 'rgba(255,255,255,.2)'); g.save(); setFont(g, 40, 800); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(text, SW / 2, y + 58); g.restore(); } };
+}
+function habitB(el) {
+  const c = styleVar(el, '--c') || '#ffffff', t = tb(txt(el), 80, 900, { lh: 1.14, maxW: 880 });
+  return { h: t.h + 64, draw(g, y) { t.draw(g, y); fillRR(g, SW / 2 - 108, y + t.h + 14, 216, 26, 13, 'rgba(255,255,255,.35)'); fillRR(g, SW / 2 - 100, y + t.h + 20, 200, 14, 7, c); } };
+}
+function fromtoB(el) {
+  const a = txt(el.querySelector('span')), z = txt(el.querySelector('b'));
+  setFont(mg, 100, 800); const wa = mg.measureText(a).width; setFont(mg, 160, 900); const wz = mg.measureText(z).width;
+  const aw = 90, gap = 40, total = wa + gap + aw + gap + wz;
+  return { h: 190, draw(g, y) {
+    let x = SW / 2 - total / 2; g.save(); g.textAlign = 'left'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.2)'; g.shadowBlur = 24;
+    setFont(g, 100, 800); g.globalAlpha = .7; g.fillText(a, x, y + 140); g.globalAlpha = 1; x += wa + gap;
+    g.strokeStyle = '#fff'; g.lineWidth = 9; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(x, y + 100); g.lineTo(x + aw, y + 100); g.moveTo(x + aw - 30, y + 70); g.lineTo(x + aw, y + 100); g.lineTo(x + aw - 30, y + 130); g.stroke();
+    x += aw + gap; setFont(g, 160, 900); g.fillText(z, x, y + 160); g.restore(); } };
+}
+function cardB(el) {
+  const small = txt(el.querySelector('small')), b = el.querySelector('b'), c = b ? styleVar(b, '--c') : '', name = txt(b), sub = txt(el.querySelector('span')), W2 = 820;
+  const nt = tb(name, 54, 800, { maxW: W2 - 160, lh: 1.15, noShadow: true }), st = sub ? tb(sub, 38, 700, { maxW: W2 - 80, alpha: .85, noShadow: true, lh: 1.25 }) : null;
+  const h = 40 + 36 + 16 + nt.h + (st ? 12 + st.h : 0) + 38;
+  return { h, draw(g, y) {
+    fillRR(g, SW / 2 - W2 / 2, y, W2, h, 52, 'rgba(255,255,255,.16)');
+    g.save(); setFont(g, 30, 800); g.fillStyle = '#fff'; g.globalAlpha = .8; g.textAlign = 'center'; g.fillText(small.toUpperCase(), SW / 2, y + 68); g.restore();
+    const ny = y + 40 + 36 + 16; nt.draw(g, ny);
+    if (c) { g.save(); g.fillStyle = c; g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 6; g.beginPath(); g.arc(SW / 2 - nt.widest / 2 - 34, ny + nt.lh / 2 + 2, 15, 0, Math.PI * 2); g.fill(); g.stroke(); g.restore(); }
+    if (st) st.draw(g, ny + nt.h + 12); } };
+}
+function listB(el) {
+  const RW = 900, pd = 34, gap = 18;
+  const items = Array.from(el.querySelectorAll('.rc-row')).map(r => {
+    const nm = r.querySelector('.nm'), small = nm ? nm.querySelector('small') : null, rk = txt(r.querySelector('.rk')), name = nm ? ownText(nm) : '', sm = small ? txt(small) : '', val = txt(r.querySelector('b'));
+    const nt = tb(name, 42, 700, { maxW: RW - 250, lh: 1.2, noShadow: true }), inner = nt.h + (sm ? 40 : 0);
+    return { rk, sm, val, nt, inner, h: Math.max(104, inner + 46) };
+  });
+  const total = items.reduce((s, i) => s + i.h, 0) + gap * Math.max(0, items.length - 1);
+  return { h: total, draw(g, y0) {
+    let y = y0;
+    items.forEach(it => {
+      fillRR(g, SW / 2 - RW / 2, y, RW, it.h, 38, 'rgba(255,255,255,.15)');
+      g.save(); setFont(g, 40, 900); g.fillStyle = '#fff'; g.globalAlpha = .7; g.textAlign = 'left'; g.fillText(it.rk, SW / 2 - RW / 2 + pd, y + it.h / 2 + 14); g.restore();
+      const top = y + (it.h - it.inner) / 2, nx = SW / 2 - RW / 2 + pd + 62; it.nt.draw(g, top, nx, 'left');
+      if (it.sm) { g.save(); setFont(g, 30, 600); g.fillStyle = '#fff'; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(it.sm, nx, top + it.nt.h + 30); g.restore(); }
+      g.save(); setFont(g, 46, 900); g.fillStyle = '#fff'; g.textAlign = 'right'; g.fillText(it.val, SW / 2 + RW / 2 - pd, y + it.h / 2 + 16); g.restore();
+      y += it.h + gap;
+    }); } };
+}
+function tilesB(el) {
+  const tw = 440, gap = 24;
+  const items = Array.from(el.children).map(d => ({ b: txt(d.querySelector('b')), sb: tb(txt(d.querySelector('small')), 34, 700, { maxW: tw - 60, alpha: .85, lh: 1.25, noShadow: true }) }));
+  const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  const rh = rows.map(r => 170 + Math.max(...r.map(i => i.sb.h)) + 34), total = rh.reduce((a, b) => a + b, 0) + gap * Math.max(0, rows.length - 1);
+  return { h: total, draw(g, y0) {
+    let y = y0;
+    rows.forEach((r, ri) => {
+      const rw = r.length * tw + (r.length - 1) * gap; let x = SW / 2 - rw / 2;
+      r.forEach(it => { fillRR(g, x, y, tw, rh[ri], 44, 'rgba(255,255,255,.15)'); g.save(); setFont(g, 110, 900); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(it.b, x + tw / 2, y + 138); g.restore(); it.sb.draw(g, y + 156, x + tw / 2, 'center'); x += tw + gap; });
+      y += rh[ri] + gap; }); } };
+}
+function pillsB(el) {
+  const maxW = 940, gap = 20, rowH = 84, items = Array.from(el.children).map(p => { const dot = p.querySelector('i'), t = txt(p); setFont(mg, 40, 800); return { t, c: dot ? styleVar(dot, '--c') : '', w: mg.measureText(t).width + 68 + (dot ? 36 : 0) }; });
+  const rows = []; let cur = [], cw = 0;
+  items.forEach(p => { if (cur.length && cw + gap + p.w > maxW) { rows.push(cur); cur = []; cw = 0; } cur.push(p); cw += (cur.length > 1 ? gap : 0) + p.w; }); if (cur.length) rows.push(cur);
+  return { h: rows.length * rowH + (rows.length - 1) * 18, draw(g, y0) {
+    rows.forEach((r, ri) => {
+      const rw = r.reduce((s, p) => s + p.w, 0) + gap * (r.length - 1); let x = SW / 2 - rw / 2; const y = y0 + ri * (rowH + 18);
+      r.forEach(p => {
+        fillRR(g, x, y, p.w, rowH, 42, 'rgba(255,255,255,.2)'); let tx = x + 34;
+        if (p.c) { g.save(); g.fillStyle = p.c; g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 5; g.beginPath(); g.arc(x + 44, y + rowH / 2, 12, 0, Math.PI * 2); g.fill(); g.stroke(); g.restore(); tx = x + 70; }
+        g.save(); setFont(g, 40, 800); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(p.t, tx, y + 56); g.restore(); x += p.w + gap; }); }); } };
+}
+function barsB(el) {
+  const bars = Array.from(el.querySelectorAll('.b')).map(b => ({ h: parseFloat(styleVar(b.querySelector('i'), '--h')) || 4, hi: b.classList.contains('hi'), l: txt(b.querySelector('span')) }));
+  const n = Math.max(1, bars.length), gap = 14, W2 = 900, bw = (W2 - (n - 1) * gap) / n, AH = 380;
+  return { h: AH + 70, draw(g, y) {
+    bars.forEach((b, i) => { const x = SW / 2 - W2 / 2 + i * (bw + gap), bh = Math.max(8, b.h / 100 * AH); g.save(); g.fillStyle = b.hi ? '#fff' : 'rgba(255,255,255,.34)'; xpRound(g, x, y + AH - bh, bw, bh, Math.min(16, bw / 2)); g.fill(); g.restore();
+      g.save(); setFont(g, 32, 800); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'center'; g.fillText(b.l, x + bw / 2, y + AH + 46); g.restore(); }); } };
+}
+function ringB(el) {
+  const p = el.querySelector('.p'), off = parseFloat(styleVar(p, '--off')) || 326.7, frac = clamp(1 - off / 326.7, 0, 1), label = txt(el.querySelector('.rc-ringtxt')), D = 520, sw = 28;
+  return { h: D + 20, draw(g, y) {
+    const cx = SW / 2, cy = y + D / 2 + 10, r = (D - sw) / 2; g.save(); g.lineWidth = sw; g.lineCap = 'round';
+    g.strokeStyle = 'rgba(255,255,255,.22)'; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+    if (frac > 0) { g.strokeStyle = '#fff'; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); g.stroke(); }
+    setFont(g, 160, 900); g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(label, cx, cy + 56); g.restore(); } };
+}
+function dotsB(el) {
+  const dots = Array.from(el.children).map(i => i.classList.contains('e') ? 'e' : i.classList.contains('on') ? 'on' : i.classList.contains('part') ? 'part' : 'off'), gap = 18, W2 = 780, cs = (W2 - 6 * gap) / 7, rows = Math.ceil(dots.length / 7);
+  return { h: rows * cs + (rows - 1) * gap, draw(g, y) {
+    dots.forEach((d, i) => { if (d === 'e') return; const x = SW / 2 - W2 / 2 + (i % 7) * (cs + gap), yy = y + Math.floor(i / 7) * (cs + gap); fillRR(g, x, yy, cs, cs, 24, d === 'on' ? '#fff' : d === 'part' ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.2)'); }); } };
+}
+function barB(el) {
+  const w = parseFloat(styleVar(el.querySelector('i'), '--w')) || 0;
+  return { h: 60, draw(g, y) { fillRR(g, SW / 2 - 380, y + 10, 760, 38, 19, 'rgba(255,255,255,.22)'); if (w > 0) fillRR(g, SW / 2 - 380, y + 10, Math.max(38, 760 * w / 100), 38, 19, '#fff'); } };
+}
+function drawMiniCell(g, kind, x, y, s) {
+  if (kind === 'l') fillRR(g, x, y, s, s, s * .22, 'rgba(0,0,0,.3)');
+  else if (kind === 'n') fillRR(g, x, y, s, s, s * .22, 'rgba(255,255,255,.1)');
+  else if (kind === 's') { g.save(); g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2; xpRound(g, x + 1, y + 1, s - 2, s - 2, s * .22); g.stroke(); g.restore(); }
+  else { fillRR(g, x, y, s, s, s * .22, kind); g.save(); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.5; xpRound(g, x, y, s, s, s * .22); g.stroke(); g.restore(); }
+}
+function calB(el) {
+  const tiles = Array.from(el.children).map(t => {
+    const mo = t.querySelector('.mosaic'), cols = mo ? parseInt(styleVar(mo, '--cols'), 10) || 6 : 0;
+    const cells = mo ? Array.from(mo.children).map(i => { const bg = (i.getAttribute('style') || '').match(/background:\s*(#[0-9a-fA-F]{6})/); return bg ? bg[1] : i.classList.contains('l') ? 'l' : i.classList.contains('s') ? 's' : 'n'; }) : [];
+    return { e0: t.classList.contains('e0'), empty: t.classList.contains('e'), label: txt(t.querySelector('small')), cols, cells };
+  });
+  const TW = 940, gap = 14, tw = Math.floor((TW - 6 * gap) / 7), pad2 = 10, cg = 3; let cols = 6, maxCells = 0;
+  tiles.forEach(t => { if (t.cols) cols = t.cols; maxCells = Math.max(maxCells, t.cells.length); });
+  const cell = Math.floor((tw - 2 * pad2 - (cols - 1) * cg) / cols), mrows = Math.max(1, Math.ceil(maxCells / cols)), th = 46 + mrows * (cell + cg) + pad2, rowsN = Math.ceil(tiles.length / 7);
+  return { h: rowsN * th + (rowsN - 1) * gap, draw(g, y0) {
+    tiles.forEach((t, i) => {
+      if (t.e0) return; const x = SW / 2 - TW / 2 + (i % 7) * (tw + gap), y = y0 + Math.floor(i / 7) * (th + gap);
+      fillRR(g, x, y, tw, th, 18, t.empty ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.14)');
+      g.save(); setFont(g, 22, 800); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'left'; g.fillText(t.label, x + pad2, y + 30); g.restore();
+      t.cells.forEach((c, j) => drawMiniCell(g, c, x + pad2 + (j % cols) * (cell + cg), y + 46 + Math.floor(j / cols) * (cell + cg), cell)); }); } };
+}
+const HEAT = { W: 900, gap: 6, cellH: 20, gapY: 5 };
+function heatB(el) {
+  const cells = Array.from(el.children).map(i => i.classList.contains('e') ? null : parseFloat(styleVar(i, '--o')) || .1), cw = (HEAT.W - 11 * HEAT.gap) / 12;
+  return { h: 31 * (HEAT.cellH + HEAT.gapY), draw(g, y) {
+    cells.forEach((o, i) => { if (o == null) return; const m = Math.floor(i / 31), d = i % 31; fillRR(g, SW / 2 - HEAT.W / 2 + m * (cw + HEAT.gap), y + d * (HEAT.cellH + HEAT.gapY), cw, HEAT.cellH, 5, 'rgba(255,255,255,' + o + ')'); }); } };
+}
+function heatLabelsB(el) {
+  const labels = Array.from(el.children).map(s => txt(s)), cw = (HEAT.W - 11 * HEAT.gap) / 12;
+  return { h: 56, draw(g, y) { labels.forEach((l, i) => { g.save(); setFont(g, 32, 800); g.fillStyle = '#fff'; g.globalAlpha = .85; g.textAlign = 'center'; g.fillText(l, SW / 2 - HEAT.W / 2 + i * (cw + HEAT.gap) + cw / 2, y + 40); g.restore(); }); } };
+}
+function catsB(el) {
+  const rows = Array.from(el.querySelectorAll('.rc-cat')).map(r => ({ em: txt(r.querySelector('.em')), nm: txt(r.querySelector('.nm')), v: txt(r.querySelector('b')), w: parseFloat(styleVar(r.querySelector('.trk i'), '--w')) || 0 })), RH = 104, x0 = SW / 2 - 460;
+  return { h: rows.length * RH, draw(g, y0) {
+    rows.forEach((r, i) => { const y = y0 + i * RH; g.save(); g.textAlign = 'center'; setFont(g, 54, 600); g.fillStyle = '#fff'; g.fillText(r.em, x0 + 34, y + 58); g.textAlign = 'left'; setFont(g, 42, 800); g.fillText(r.nm, x0 + 100, y + 44);
+      g.textAlign = 'right'; setFont(g, 44, 900); g.fillText(r.v, x0 + 920, y + 52); g.restore();
+      fillRR(g, x0 + 100, y + 62, 670, 16, 8, 'rgba(255,255,255,.2)'); if (r.w > 0) fillRR(g, x0 + 100, y + 62, Math.max(16, 670 * r.w / 100), 16, 8, '#fff'); }); } };
+}
+function dayB(el) {
+  const hi = el.classList.contains('hi'), col = hi ? '#1a1d3a' : '#fff', BW = 900, mw = BW - 80;
+  const small = txt(el.querySelector('small')), bt = tb(txt(el.querySelector('b')), 60, 900, { maxW: mw, lh: 1.12, color: col, noShadow: true }), spt = tb(txt(el.querySelector('span')), 40, 700, { maxW: mw, color: col, noShadow: true }),
+    emt = Array.from(el.querySelectorAll('em')).map(e => tb(txt(e), 36, 600, { maxW: mw, color: col, alpha: .9, lh: 1.3, noShadow: true }));
+  const h = 44 + 34 + 12 + bt.h + 8 + spt.h + emt.reduce((s, e) => s + 16 + e.h, 0) + 40;
+  return { h, draw(g, y) {
+    fillRR(g, SW / 2 - BW / 2, y, BW, h, 56, hi ? 'rgba(255,255,255,.93)' : 'rgba(255,255,255,.16)'); const x = SW / 2 - BW / 2 + 40; let yy = y + 44;
+    g.save(); setFont(g, 28, 800); g.fillStyle = col; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(small.toUpperCase(), x, yy + 28); g.restore(); yy += 34 + 12;
+    bt.draw(g, yy, x, 'left'); yy += bt.h + 8; spt.draw(g, yy, x, 'left'); yy += spt.h; emt.forEach(e => { yy += 16; e.draw(g, yy, x, 'left'); yy += e.h; }); } };
+}
+function wpB(el) {
+  const BW = 900, name = txt(el.querySelector('b')), nt = tb(name, 46, 800, { maxW: BW - 70, lh: 1.15, noShadow: true });
+  setFont(mg, 36, 800); const pills = Array.from(el.querySelectorAll('span')).map(s => ({ t: txt(s), up: s.classList.contains('u'), w: mg.measureText(txt(s)).width + 52 }));
+  const rows = []; let cur = [], cw = 0; pills.forEach(p => { if (cur.length && cw + 14 + p.w > BW - 70) { rows.push(cur); cur = []; cw = 0; } cur.push(p); cw += (cur.length > 1 ? 14 : 0) + p.w; }); if (cur.length) rows.push(cur);
+  const h = 30 + nt.h + 18 + rows.length * 66 + (rows.length - 1) * 12 + 30;
+  return { h, draw(g, y) {
+    fillRR(g, SW / 2 - BW / 2, y, BW, h, 44, 'rgba(255,255,255,.15)'); const x0 = SW / 2 - BW / 2 + 35; nt.draw(g, y + 30, x0, 'left');
+    rows.forEach((r, ri) => { let x = x0; const py = y + 30 + nt.h + 18 + ri * 78; r.forEach(p => { fillRR(g, x, py, p.w, 66, 33, p.up ? 'rgba(255,255,255,.93)' : 'rgba(0,0,0,.28)'); g.save(); setFont(g, 36, 800); g.fillStyle = p.up ? '#10131f' : '#fff'; g.textAlign = 'left'; g.fillText(p.t, x + 26, py + 46); g.restore(); x += p.w + 14; }); }); } };
+}
+function twoB(el) {
+  const cw2 = 440, gap = 20;
+  const cols = Array.from(el.children).map(c => {
+    const h4 = tb(txt(c.querySelector('h4')).toUpperCase(), 30, 800, { maxW: cw2 - 50, lh: 1.15, noShadow: true, alpha: .9 });
+    const rows = Array.from(c.querySelectorAll('p')).map(p => ({ nt: tb(txt(p.querySelector('span')), 36, 700, { maxW: cw2 - 160, lh: 1.2, noShadow: true }), v: txt(p.querySelector('b')) }));
+    return { h4, rows, h: 34 + h4.h + 20 + rows.reduce((s, r) => s + r.nt.h + 18, 0) + 14 };
+  });
+  const H2 = Math.max(...cols.map(c => c.h));
+  return { h: H2, draw(g, y) {
+    cols.forEach((c, i) => { const x = SW / 2 - (cols.length * cw2 + (cols.length - 1) * gap) / 2 + i * (cw2 + gap); fillRR(g, x, y, cw2, H2, 44, 'rgba(255,255,255,.15)'); c.h4.draw(g, y + 34, x + 26, 'left'); let yy = y + 34 + c.h4.h + 20;
+      c.rows.forEach(r => { r.nt.draw(g, yy, x + 26, 'left'); if (r.v) { g.save(); setFont(g, 36, 900); g.fillStyle = '#fff'; g.textAlign = 'right'; g.fillText(r.v, x + cw2 - 26, yy + 38); g.restore(); } yy += r.nt.h + 18; }); }); } };
+}
+function awardsB(el) {
+  const RW = 900, gap = 16, items = Array.from(el.querySelectorAll('.rc-aw')).map(a => { const bt = tb(txt(a.querySelector('b')), 42, 800, { maxW: RW - 220, lh: 1.15, noShadow: true }); return { em: txt(a.querySelector('.em')), s: txt(a.querySelector('small')), bt, h: Math.max(128, 36 + 34 + bt.h + 30) }; });
+  return { h: items.reduce((s, i) => s + i.h, 0) + gap * Math.max(0, items.length - 1), draw(g, y0) {
+    let y = y0; items.forEach(it => { fillRR(g, SW / 2 - RW / 2, y, RW, it.h, 40, 'rgba(255,255,255,.15)'); g.save(); setFont(g, 70, 600); g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(it.em, SW / 2 - RW / 2 + 80, y + it.h / 2 + 24); g.restore();
+      const x = SW / 2 - RW / 2 + 150, top = y + (it.h - (34 + it.bt.h)) / 2; g.save(); setFont(g, 26, 800); g.fillStyle = '#fff'; g.globalAlpha = .78; g.textAlign = 'left'; g.fillText(it.s.toUpperCase(), x, top + 26); g.restore(); it.bt.draw(g, top + 34, x, 'left'); y += it.h + gap; }); } };
+}
+function badgesB(el) {
+  const cols = 3, cw = 300, size = 230, items = Array.from(el.children).map(d => ({ svg: d.querySelector('svg'), lt: tb(txt(d.querySelector('span')), 34, 800, { maxW: cw - 20, lh: 1.15 }) }));
+  const rows = []; for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
+  const rh = rows.map(r => size + 20 + Math.max(...r.map(i => i.lt.h))), total = rh.reduce((a, b) => a + b, 0) + 30 * Math.max(0, rows.length - 1);
+  return { h: total, draw(g, y0) {
+    let y = y0; rows.forEach((r, ri) => { const rw = r.length * cw; let x = SW / 2 - rw / 2;
+      r.forEach(it => { const im = SHARE_IMGS.get(it.svg); if (im) { g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 24; g.shadowOffsetY = 8; g.drawImage(im, x + (cw - size) / 2, y, size, size); g.restore(); } it.lt.draw(g, y + size + 14, x + cw / 2, 'center'); x += cw; });
+      y += rh[ri] + 30; }); } };
+}
+function notesB(el) {
+  const BW = 900, items = Array.from(el.querySelectorAll('.rc-note')).map(n => { const st = txt(n.querySelector('small')), body = ownText(n); return { st, bt: tb(body, 42, 600, { maxW: BW - 80, lh: 1.32, noShadow: true }) }; });
+  const hs = items.map(i => 34 + 34 + 12 + i.bt.h + 34), gap = 20;
+  return { h: hs.reduce((a, b) => a + b, 0) + gap * Math.max(0, items.length - 1), draw(g, y0) {
+    let y = y0; items.forEach((it, i) => { fillRR(g, SW / 2 - BW / 2, y, BW, hs[i], 44, 'rgba(255,255,255,.16)'); const x = SW / 2 - BW / 2 + 40; g.save(); setFont(g, 28, 800); g.fillStyle = '#fff'; g.globalAlpha = .75; g.textAlign = 'left'; g.fillText(it.st, x, y + 62); g.restore(); it.bt.draw(g, y + 34 + 34 + 12, x, 'left'); y += hs[i] + gap; }); } };
+}
+function sumB(el) {
+  const items = Array.from(el.children).map(d => ({ b: txt(d.querySelector('b')), s: txt(d.querySelector('span')) })), tw = 430, gap = 24, th = 190, rows = Math.ceil(items.length / 2);
+  return { h: rows * th + (rows - 1) * gap, draw(g, y0) {
+    items.forEach((it, i) => { const x = SW / 2 - tw - gap / 2 + (i % 2) * (tw + gap), y = y0 + Math.floor(i / 2) * (th + gap); fillRR(g, x, y, tw, th, 48, 'rgba(255,255,255,.15)'); g.save(); g.textAlign = 'center'; g.fillStyle = '#fff'; setFont(g, 96, 900); g.fillText(it.b, x + tw / 2, y + 110); setFont(g, 34, 700); g.globalAlpha = .82; g.fillText(it.s, x + tw / 2, y + 160); g.restore(); }); } };
+}
+const SHB = {
+  'rc-kicker': el => kickerB(txt(el)),
+  'rc-hero': el => heroB(txt(el), el.classList.contains('sm') ? 128 : 156),
+  'rc-big': el => tb(txt(el), el.classList.contains('sm') ? 230 : 310, 900, { lh: .95 }),
+  'rc-title': el => tb(txt(el), 72, 800, { maxW: 900, lh: 1.15 }),
+  'rc-sub': el => { const wide = el.classList.contains('wide'); return tb(txt(el), wide ? 48 : 42, 600, { alpha: .88, maxW: wide ? 900 : 860, lh: 1.38 }); },
+  'rc-chip': el => chipB(txt(el)), 'rc-habit': habitB, 'rc-fromto': fromtoB, 'rc-card': cardB, 'rc-list': listB, 'rc-tiles': tilesB, 'rc-pills': pillsB,
+  'rc-bars': barsB, 'rc-ringwrap': ringB, 'rc-dots': dotsB, 'rc-bar': barB, 'rc-cal': calB, 'rc-heat': heatB, 'rc-hl': heatLabelsB, 'rc-cats': catsB,
+  'rc-day': dayB, 'rc-wp': wpB, 'rc-two': twoB, 'rc-awards': awardsB, 'rc-badges': badgesB, 'rc-notes': notesB, 'rc-sum': sumB
+};
+function svgToImage(svg) {
+  return new Promise(res => {
+    let xml = svg.outerHTML;
+    if (!/xmlns=/.test(xml.slice(0, 220))) xml = xml.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" font-family="ui-rounded, -apple-system, Helvetica, Arial, sans-serif"');
+    const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  });
+}
+function cssGradient(g, W, H, deg, c1, c2) {
+  const a = deg * Math.PI / 180, sx = Math.sin(a), sy = -Math.cos(a), len = Math.abs(W * sx) + Math.abs(H * sy), cx = W / 2, cy = H / 2;
+  const gr = g.createLinearGradient(cx - sx * len / 2, cy - sy * len / 2, cx + sx * len / 2, cy + sy * len / 2); gr.addColorStop(0, c1); gr.addColorStop(1, c2); return gr;
+}
+async function renderSlideCanvas(slide, R) {
+  const th = themeColors(), view = R.view;
+  const doc = new DOMParser().parseFromString('<div id="r">' + slide.html + '</div>', 'text/html'), root = doc.getElementById('r');
+  $$('.cnt', root).forEach(el => { el.textContent = (Number(el.dataset.n) || 0).toLocaleString() + (el.dataset.suf || ''); });
+  $$('.rc-hint,.rc-btns', root).forEach(e => e.remove());
+  SHARE_IMGS = new Map();
+  await Promise.all($$('.rb svg', root).map(svg => svgToImage(svg).then(im => SHARE_IMGS.set(svg, im))));
+  const blocks = [];
+  Array.from(root.children).forEach(el => {
+    const k = Object.keys(SHB).find(c => el.classList.contains(c));
+    const b = k ? SHB[k](el) : (txt(el) ? tb(txt(el), 42, 600, { alpha: .88, maxW: 860, lh: 1.38 }) : null);
+    if (b) blocks.push(b);
+  });
+  const GAP = 30, total = blocks.reduce((s, b) => s + b.h, 0) + GAP * Math.max(0, blocks.length - 1);
+  const cv = document.createElement('canvas'); cv.width = SW; cv.height = SH; const g = cv.getContext('2d');
+  // background (same gradient as the slide)
+  const m = String(slide.bg).replace(/^linear-gradient\(/, '').replace(/\)\s*$/, '').match(/^(\d+)deg,\s*(.+?),\s*(.+)$/), col = c => { c = c.trim(); const v = /var\(--(h1|h2)\)/.exec(c); return v ? th[v[1]] : c; };
+  g.fillStyle = m ? cssGradient(g, SW, SH, Number(m[1]), col(m[2]), col(m[3])) : th.h1; g.fillRect(0, 0, SW, SH);
+  [[160, 300, 400], [SW - 100, SH * .52, 360], [SW * .3, SH - 120, 300]].forEach(b => { const rg = g.createRadialGradient(b[0], b[1], 0, b[0], b[1], b[2]); rg.addColorStop(0, 'rgba(255,255,255,.14)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(0, 0, SW, SH); });
+  // header: logo + word mark + tag
+  fillRR(g, 56, 70, 64, 64, 18, 'rgba(255,255,255,.2)');
+  g.save(); g.strokeStyle = '#fff'; g.lineWidth = 8; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(72, 103); g.lineTo(84, 115); g.lineTo(104, 91); g.stroke(); g.restore();
+  xpText(g, 'Done', 138, 118, 46, 800, '#fff', 'left');
+  const tag = view.toUpperCase() + ' RECAP'; setFont(g, 25, 800); const tw = g.measureText(tag).width + 44;
+  fillRR(g, SW - 56 - tw, 72, tw, 56, 28, 'rgba(255,255,255,.2)'); xpText(g, tag, SW - 56 - tw / 2, 109, 25, 800, '#fff', 'center');
+  // content, centered and scaled down if it's too tall
+  const top = 230, avail = SH - 150 - top, s = Math.min(1, avail / Math.max(1, total)), y0 = top + (avail - total * s) / 2;
+  g.save(); g.translate(SW / 2, y0); g.scale(s, s); g.translate(-SW / 2, 0);
+  let y = 0; blocks.forEach(b => { b.draw(g, y); y += b.h + GAP; });
+  g.restore();
+  // footer
+  xpText(g, 'Made with Done', 56, SH - 70, 30, 800, 'rgba(255,255,255,.85)', 'left');
+  xpText(g, periodTitle(view, R.r), SW - 56, SH - 70, 30, 700, 'rgba(255,255,255,.7)', 'right');
+  return cv;
+}
+async function shareSlide() {
+  if (!rc.open || !rc.slides[rc.i]) return;
+  let cv; try { cv = await renderSlideCanvas(rc.slides[rc.i], rc.R); } catch (e) { toast('Couldn’t make the picture'); return; }
+  const R = rc.R, slug = R.view === 'year' ? R.r.start.slice(0, 4) : R.view === 'month' ? R.r.start.slice(0, 7) : R.r.start, idx = rc.i + 1;
+  cv.toBlob(blob => {
+    if (!blob) { toast('Couldn’t make the picture'); return; }
+    showPhotoSheet(blob, 'Done-recap-' + R.view + '-' + slug + '-' + idx + '.png', 'Save this slide', 'Tap <b>Save to Photos</b>, then choose <b>Save Image</b> in the menu that appears.', true);
+  }, 'image/png');
 }
 
 /* ============================================================
@@ -1984,7 +2308,8 @@ const actions = {
   hxPick: el => { tr.habit = el.dataset.id; Sound.play('tick'); updateExplorer(); },
   hmToggle: () => { tr.hmAll = !tr.hmAll; Sound.play('tick'); const b = $('#hmBody'); if (b) b.innerHTML = hmBody(tr.dk || deepKeys(tr.view, periodRange(tr.view, tr.anchor))); const c = $('#hmBody') && $('#hmBody').parentElement.querySelector('.cap'); if (c) c.textContent = (tr.hmAll ? 'Every habit' : 'The 10 habits whose results swing most') + ', day by day.'; },
   xpOpen: () => exportMosaic(tr.view, tr.anchor),
-  xpSave: () => saveMosaic(),
+  xpSave: () => savePhoto(),
+  rcShare: () => shareSlide(),
   openRecap: el => openRecap(el.dataset.v, el.dataset.a),
   bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
   rcClose: () => closeRecap(),
@@ -2038,6 +2363,7 @@ function loadDemo() {
     state.questions.forEach(q => {
       let p = base[q.id] * (wk ? 0.9 : 1.05) * mood; if (q.id === 'veg' && a.bed === q.good) p += 0.3; if (q.id === 'protein' && a.veg === 1) p += 0.2;
       a[q.id] = rnd() < clamp(p, 0.05, 0.97) ? q.good : 1 - q.good;
+      if (rnd() < 0.03) a[q.id] = 2;   // a few skipped answers
     });
     const skip = rnd() < 0.2 ? Math.floor(rnd() * 3) + 1 : 0, ids = state.questions.map(q => q.id);
     for (let s = 0; s < skip; s++) delete a[ids[Math.floor(rnd() * ids.length)]];
@@ -2065,5 +2391,5 @@ if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
+window.__done = { go, openDay, state: () => state, tr, rc, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys } };
 })();
