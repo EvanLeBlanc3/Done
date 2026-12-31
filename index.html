@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="midnight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Done">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#1b2250" id="themeColor">
+<title>Done</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <main id="pages">
+
+    <!-- ============ CHECK-IN ============ -->
+    <section class="page" id="page-checkin" aria-label="Check-In">
+      <header class="hdr">
+        <div class="hdr-top">
+          <div class="brand">
+            <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="9" fill="rgba(255,255,255,.18)"/><path d="M9 16.5l4.6 4.6L23 11.6" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Done</span>
+          </div>
+          <div class="ring" id="ring" aria-live="polite">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="rt" cx="24" cy="24" r="20"/><circle class="rp" id="ringArc" cx="24" cy="24" r="20"/></svg>
+            <span id="ringTxt">0/0</span>
+          </div>
+        </div>
+        <div class="datebar">
+          <button type="button" class="nav-btn" data-act="prevDay" aria-label="Previous day"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <div class="datewrap">
+            <div class="weekday-row"><span class="weekday" id="weekday">Today</span><button type="button" class="chip" id="todayChip" data-act="today"></button></div>
+            <div class="fulldate" id="fulldate"></div>
+            <input type="date" id="datePick" aria-label="Pick a date">
+          </div>
+          <button type="button" class="nav-btn" id="nextDay" data-act="nextDay" aria-label="Next day"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
+      </header>
+      <div class="scroll" id="checkinScroll">
+        <div id="qlist"></div>
+        <div id="qfoot"></div>
+      </div>
+    </section>
+
+    <!-- ============ TRENDS ============ -->
+    <section class="page" id="page-trends" aria-label="Trends">
+      <header class="hdr">
+        <div class="hdr-top"><h1>Trends</h1><div class="hdr-sub" id="trSub"></div></div>
+        <div class="seg seg-hdr" id="trSeg">
+          <button type="button" data-act="trView" data-v="week">Week</button>
+          <button type="button" data-act="trView" data-v="month">Month</button>
+          <button type="button" data-act="trView" data-v="year">Year</button>
+          <i class="seg-ind"></i>
+        </div>
+        <div class="datebar datebar-sm">
+          <button type="button" class="nav-btn" data-act="trPrev" aria-label="Previous period"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <div class="period-label" id="trLabel"></div>
+          <button type="button" class="nav-btn" id="trNext" data-act="trNext" aria-label="Next period"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
+      </header>
+      <div class="scroll" id="trendsScroll"></div>
+    </section>
+
+    <!-- ============ QUESTIONS ============ -->
+    <section class="page" id="page-questions" aria-label="Questions">
+      <header class="hdr">
+        <div class="hdr-top">
+          <div><h1>Questions</h1><div class="hdr-sub" id="qSub"></div></div>
+          <button type="button" class="pill-btn" data-act="qAdd"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add</button>
+        </div>
+      </header>
+      <div class="scroll" id="questionsScroll"></div>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section class="page" id="page-settings" aria-label="Settings">
+      <header class="hdr">
+        <div class="hdr-top"><div><h1>Settings</h1><div class="hdr-sub">Make it yours</div></div></div>
+      </header>
+      <div class="scroll" id="settingsScroll"></div>
+    </section>
+
+  </main>
+
+  <nav id="tabbar" aria-label="Main">
+    <i id="tabInd"></i>
+    <button type="button" class="tab" data-act="tab" data-tab="checkin"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.5 9.5"/></svg><span>Check-In</span></button>
+    <button type="button" class="tab" data-act="tab" data-tab="trends"><svg viewBox="0 0 24 24"><path d="M5 20v-6M12 20V5M19 20v-9"/></svg><span>Trends</span></button>
+    <button type="button" class="tab" data-act="tab" data-tab="questions"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.1"/><circle cx="4.5" cy="12" r="1.1"/><circle cx="4.5" cy="18" r="1.1"/></svg><span>Questions</span></button>
+    <button type="button" class="tab" data-act="tab" data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg><span>Settings</span></button>
+  </nav>
+
+  <div id="sheets" aria-live="polite"></div>
+  <div id="toast" role="status"></div>
+  <input type="file" id="fileIn" accept=".json,application/json,text/plain" hidden>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
