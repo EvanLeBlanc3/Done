@@ -82,10 +82,10 @@ const seedQuestions = () => SEED.map((s, i) => ({ id: s[0], text: s[1], good: s[
 /* ---------- state & storage ---------- */
 const STORE = 'done.app.v1';
 let persist = true;
-const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
+const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
 
 function normalize(s) {
-  const out = { v: 1, questions: [], days: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
+  const out = { v: 1, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
   qs.forEach((q, i) => {
     if (!q || !q.id || !q.text) return;
@@ -101,9 +101,11 @@ function normalize(s) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
       const d = s.days[k]; if (!d || typeof d.a !== 'object' || !d.a) return;
       const a = {}; Object.keys(d.a).forEach(id => { const v = d.a[id]; if (v === 1 || v === 0) a[id] = v; });
-      out.days[k] = { a, done: d.done || null };
+      const dd = { a, done: d.done || null }; if (typeof d.note === 'string' && d.note.trim()) dd.note = d.note.slice(0, 500); out.days[k] = dd;
     });
   }
+  if (s && s.milestones && typeof s.milestones === 'object') { out.milestones = {}; Object.keys(s.milestones).forEach(id => { if (/^\d{4}-\d{2}-\d{2}$/.test(s.milestones[id])) out.milestones[id] = s.milestones[id]; }); }
+  if (s && s.recapSeen && typeof s.recapSeen === 'object') Object.keys(s.recapSeen).forEach(id => { out.recapSeen[id] = 1; });
   const t = out.settings; if (!THEMES.some(x => x.id === t.theme)) t.theme = 'midnight';
   t.volume = clamp(Number(t.volume) || 0.6, 0, 1); t.weekStart = t.weekStart === 1 ? 1 : 0; t.sound = t.sound !== false;
   return out;
@@ -167,6 +169,7 @@ const Sound = {
       case 'tick': this.note(620, 0, .05, .07); break;
       case 'add': this.note(523, 0, .14, .13); this.note(784, .08, .22, .12); break;
       case 'remove': this.note(440, 0, .2, .12, .6); break;
+      case 'milestone': [523, 659, 784, 1047, 1319].forEach((f, i) => this.note(f, i * .08, .5, .1)); this.note(2093, .45, .45, .045); break;
       case 'done': [523, 659, 784, 1047].forEach((f, i) => this.note(f, i * .09, .38, .12)); break;
     }
   }
@@ -193,8 +196,16 @@ function applyTheme(id, animate) {
    iOS web apps can't truly lock orientation, so when the phone is turned
    sideways the whole app is counter-rotated to stay upright on the device. */
 function applyOrientation() {
-  const app = $('#app'), w = window.innerWidth, h = window.innerHeight;
-  if (w <= h) { app.style.cssText = ''; return; }
+  const app = $('#app'), w = window.innerWidth, h = window.innerHeight, vv = window.visualViewport;
+  app.style.cssText = '';
+  if (w <= h) {
+    // portrait: when the keyboard is up, shrink the app to the visible area so nothing hides behind it
+    const kb = !!(vv && h - vv.height > 120);
+    app.classList.toggle('kb', kb);
+    if (kb) { app.style.height = vv.height + 'px'; app.style.top = vv.offsetTop + 'px'; }
+    return;
+  }
+  app.classList.remove('kb');
   let ang = typeof window.orientation === 'number' ? window.orientation : ((screen.orientation && screen.orientation.angle) || 90);
   if (ang === 270) ang = -90;
   if (ang === 0 || ang === 180) ang = 90;
@@ -208,6 +219,7 @@ function applyOrientation() {
   }
   app.style.setProperty('--sab', '8px');
 }
+if (window.visualViewport) { window.visualViewport.addEventListener('resize', () => applyOrientation()); window.visualViewport.addEventListener('scroll', () => applyOrientation()); }
 window.addEventListener('resize', applyOrientation);
 window.addEventListener('orientationchange', () => { applyOrientation(); setTimeout(applyOrientation, 250); });
 
@@ -223,6 +235,7 @@ function setTabIndicator() {
   $$('.tab').forEach((b, j) => b.classList.toggle('on', j === i));
 }
 function go(name, silent) {
+  flushNote();
   if (name === tab) { const sc = $('#page-' + name + ' .scroll'); if (sc) sc.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const from = $('#page-' + tab), to = $('#page-' + name);
   const dir = TABS.indexOf(name) > TABS.indexOf(tab) ? 1 : -1;
@@ -246,6 +259,7 @@ let viewKey = todayKey();
 let followToday = true;
 
 function renderCheckin(anim) {
+  flushNote();
   const k = viewKey, today = todayKey(), d = parseKey(k), info = dayInfo(k);
   $('#weekday').textContent = WEEKDAYS[d.getDay()];
   $('#fulldate').textContent = MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
@@ -265,6 +279,7 @@ function renderCheckin(anim) {
   void list.offsetWidth;
   if (anim) list.classList.add(anim === 'enter' ? 'enter' : anim);
   updateProgress(info, false);
+  renderNote(k); renderBanner();
   $('#checkinScroll').scrollTop = 0;
 }
 function rowHTML(q, v, i) {
@@ -320,7 +335,7 @@ function setAnswer(row, val) {
     if (sel) { void b.offsetWidth; b.classList.add('pop'); }
   });
   updateProgress(after, true);
-  if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); setTimeout(() => { const l = $('#qfoot .logged'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 250); }
+  if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250); }
   else Sound.play(val === 1 ? 'yes' : 'no');
 }
 function changeDay(delta) {
@@ -447,7 +462,7 @@ function renderTrends(keepScroll) {
   const avg = withData.length ? mean(withData.map(k => infos[k].score)) : null;
   const periodWord = view === 'week' ? 'week' : view === 'month' ? 'month' : 'year';
 
-  let h = '';
+  let h = recapCard(view, r);
   h += '<div class="stats">' +
     '<div class="stat hero"><div class="n">' + done + '</div><div class="l">Check-ins done</div><div class="s">of ' + elapsed.length + ' days this ' + periodWord + '</div></div>' +
     '<div class="stat"><div class="n">' + (avg == null ? '–' : pct(avg) + '%') + '</div><div class="l">Average score</div><div class="s">habits won per day</div></div>' +
@@ -462,7 +477,7 @@ function renderTrends(keepScroll) {
     h += keys.map(k => {
       const d = parseKey(k), inf = infos[k], fut = k > today, qs = fut ? state.questions.filter(isActive) : dayQs(k);
       return '<button type="button" class="wrow' + (k === today ? ' today' : '') + '" data-act="openDay" data-day="' + k + '"' + (fut ? ' disabled' : '') + '>' +
-        '<div class="wl"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + '</b><span>' + d.getDate() + '</span></div>' +
+        '<div class="wl"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + '</b><span>' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot"></em>' : '') + '</div>' +
         (fut ? '<div class="mosaic" style="--cols:' + cols + '">' + qs.map(() => '<i class="n"></i>').join('') + '</div>' : mosaic(k, Math.ceil(Math.max(1, qs.length) / 2))) +
         '<div class="wr' + (inf && inf.complete ? ' cmp' : '') + '">' + (inf && inf.any ? pct(inf.score) + '%' : '—') + '</div></button>';
     }).join('');
@@ -473,7 +488,7 @@ function renderTrends(keepScroll) {
     for (let i = 0; i < lead; i++) h += '<div class="mtile blank"></div>';
     keys.forEach(k => {
       const inf = infos[k], d = parseKey(k), fut = k > today;
-      h += '<button type="button" class="mtile' + (fut ? ' fut' : '') + (k === today ? ' today' : '') + (inf && inf.complete ? ' cmp' : '') + '" data-act="openDay" data-day="' + k + '"><span class="dn">' + d.getDate() + '</span>' +
+      h += '<button type="button" class="mtile' + (fut ? ' fut' : '') + (k === today ? ' today' : '') + (inf && inf.complete ? ' cmp' : '') + '" data-act="openDay" data-day="' + k + '"><span class="dn">' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot abs"></em>' : '') +
         (inf && inf.any ? mosaic(k, cols) : '') + '</button>';
     });
     h += '</div>';
@@ -545,6 +560,8 @@ function renderTrends(keepScroll) {
     if (rec) h += '<div class="meta">Record: <b style="color:var(--text)">' + esc(labelOf(rec.q)) + '</b> — ' + rec.best + ' days in a row.</div>';
     h += '</div>';
   }
+
+  h += trophyCard(sc);
 
   // --- Power day (weekday averages, all-time) ---
   if (totalDataDays >= 5) {
@@ -719,10 +736,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.0</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.1</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -757,12 +774,14 @@ function offerImport(text) {
   $('#imRep', sheet).addEventListener('click', () => { state = inc; afterImport('Backup restored'); });
   $('#imMerge', sheet).addEventListener('click', () => {
     inc.questions.forEach(q => { const i = state.questions.findIndex(x => x.id === q.id); if (i >= 0) state.questions[i] = q; else state.questions.push(q); });
-    Object.keys(inc.days).forEach(k => { const l = state.days[k] || (state.days[k] = { a: {}, done: null }); Object.assign(l.a, inc.days[k].a); l.done = inc.days[k].done || l.done; });
+    Object.keys(inc.days).forEach(k => { const l = state.days[k] || (state.days[k] = { a: {}, done: null }); Object.assign(l.a, inc.days[k].a); l.done = inc.days[k].done || l.done; if (inc.days[k].note) l.note = inc.days[k].note; });
+    state.milestones = Object.assign({}, state.milestones || {}, inc.milestones || {}); Object.assign(state.recapSeen, inc.recapSeen || {});
     afterImport('Backup merged');
   });
 }
 function afterImport(msg) {
-  save(); flush(); closeSheet(); applyTheme(state.settings.theme, true);
+  if (!state.milestones) state.milestones = {};
+  checkMilestones(false); save(); flush(); closeSheet(); applyTheme(state.settings.theme, true);
   Sound.play('add'); toast(msg); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); renderQuestions();
 }
 function pasteSheet() {
@@ -805,11 +824,18 @@ const actions = {
   erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
     state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
   }, true),
-  closeSheet: () => closeSheet()
+  closeSheet: () => closeSheet(),
+  openRecap: el => openRecap(el.dataset.v, el.dataset.a),
+  bannerX: el => { state.recapSeen[el.dataset.id] = 1; save(); Sound.play('tick'); renderBanner(); },
+  rcClose: () => closeRecap(),
+  rcReplay: () => showSlide(0),
+  celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
+  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } }
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   const fn = actions[el.dataset.act]; if (fn) fn(el, e);
+  const a = document.activeElement; if (a && a !== el && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !el.contains(a)) a.blur();
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
@@ -819,12 +845,431 @@ document.addEventListener('change', e => {
   }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
   if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'volSl') Sound.play('yes'); });
+// scroll an element into view inside its own scroll area only (scrollIntoView can also shift the outer app frame)
+function scrollInto(el, where) {
+  const sc = el.closest('.scroll, .sheet'); if (!sc) return;
+  const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
+  const target = where === 'center' ? sc.scrollTop + (a.top - b.top) - (b.height / 2 - a.height / 2) : sc.scrollTop + (a.bottom > b.bottom - 16 ? a.bottom - b.bottom + 24 : 0);
+  sc.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+}
+document.addEventListener('focusin', e => { if (e.target.id === 'noteTx') setTimeout(() => scrollInto(e.target, 'center'), 380); });
+document.addEventListener('focusout', e => { if (e.target.id === 'noteTx') flushNote(); });
+// tapping empty space closes the keyboard
+document.addEventListener('touchstart', e => { const a = document.activeElement; if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && !e.target.closest('textarea,input,button,[data-act],label')) a.blur(); }, { passive: true });
 // keep scroll inside the scroll areas only (stops the whole page rubber-banding)
-document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea')) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', e => { if (!e.target.closest('.scroll, .sheet, textarea, .cel-card')) e.preventDefault(); }, { passive: false });
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+
+/* ============================================================
+   SHARED SMALL HELPERS (notes, dates, colors)
+   ============================================================ */
+const hasNote = k => !!(state.days[k] && state.days[k].note);
+const fmtDate = (k, withYear) => { const d = parseKey(k); return MONTHS[d.getMonth()].slice(0, 3) + ' ' + d.getDate() + (withYear ? ', ' + d.getFullYear() : ''); };
+function shade(hex, t) { // mix with black by t (0..1)
+  const n = parseInt(hex.slice(1), 16), f = 1 - t;
+  const x = v => Math.round(v * f).toString(16).padStart(2, '0');
+  return '#' + x(n >> 16) + x((n >> 8) & 255) + x(n & 255);
+}
+const habitBase = q => { const t = q.text.replace(/^did you\s+/i, '').replace(/\?\s*$/, ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+const habitName = q => (q.good === 0 ? 'Avoided: ' : '') + habitBase(q);
+const reducedMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ============================================================
+   DAILY NOTE
+   ============================================================ */
+let noteT = null;
+function noteLabel(k) {
+  if (k === todayKey()) return 'today';
+  if (k === addDays(todayKey(), -1)) return 'yesterday';
+  const d = parseKey(k); return WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k);
+}
+function renderNote(k) {
+  const n = (state.days[k] && state.days[k].note) || '';
+  $('#qnote').innerHTML = '<div class="note-card"><label class="note-h" for="noteTx"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 00-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg><span>Note for ' + esc(noteLabel(k)) + '</span><em id="noteSaved">Saved</em></label>' +
+    '<textarea id="noteTx" data-day="' + k + '" maxlength="500" rows="3" placeholder="Optional. Anything worth remembering about this day?">' + esc(n) + '</textarea></div>';
+}
+function saveNote(k, v) {
+  v = v.replace(/\s+$/, '');
+  if (v) { ensureDay(k).note = v.slice(0, 500); }
+  else if (state.days[k]) delete state.days[k].note;
+  save();
+  const s = $('#noteSaved'); if (s) { s.classList.add('show'); clearTimeout(s._t); s._t = setTimeout(() => s.classList.remove('show'), 1400); }
+}
+function flushNote() {
+  const t = $('#noteTx'); if (!t) return;
+  clearTimeout(noteT);
+  const cur = (state.days[t.dataset.day] && state.days[t.dataset.day].note) || '';
+  if (t.value.replace(/\s+$/, '') !== cur) saveNote(t.dataset.day, t.value);
+}
+
+/* ============================================================
+   MILESTONES
+   ============================================================ */
+const STREAK_MS = [[3, 'Hat Trick'], [7, 'One Full Week'], [14, 'Fortnight Fighter'], [30, 'Monthly Master'], [50, 'Fifty Strong'], [100, 'Century Club'], [200, 'Unstoppable'], [365, 'Full Orbit']];
+const TOTAL_MS = [[1, 'Day One'], [10, 'Getting Going'], [25, 'Habit Forming'], [50, 'Fifty Down'], [100, 'Triple Digits'], [250, 'Seasoned Pro'], [365, 'A Year’s Worth'], [500, 'Five Hundred Club'], [1000, 'Legendary']];
+const PERFECT_MS = [[1, 'Flawless'], [10, 'Perfect Ten'], [25, 'Quarter Perfect'], [50, 'Fifty Flawless'], [100, 'Perfection Club']];
+const HABIT_MS = [[30, 'Locked In'], [100, 'Habit Legend']];
+const MS_DEFS = [];
+STREAK_MS.forEach(a => MS_DEFS.push({ id: 'streak:' + a[0], kind: 'streak', n: a[0], title: a[1], desc: a[0] + ' days of full check-ins in a row' }));
+TOTAL_MS.forEach(a => MS_DEFS.push({ id: 'total:' + a[0], kind: 'total', n: a[0], title: a[1], desc: a[0] === 1 ? 'Your very first completed check-in' : a[0] + ' completed check-ins' }));
+PERFECT_MS.forEach(a => MS_DEFS.push({ id: 'perfect:' + a[0], kind: 'perfect', n: a[0], title: a[1], desc: a[0] === 1 ? 'A day where every single habit was a win' : a[0] + ' days with every habit won' }));
+const KIND_RANK = { streak: 3, perfect: 2, total: 1, habit: 0 };
+function msDef(id) {
+  const f = MS_DEFS.find(d => d.id === id); if (f) return f;
+  const m = /^habit:(.+):(\d+)$/.exec(id); if (!m) return null;
+  const q = state.questions.find(x => x.id === m[1]), n = Number(m[2]), h = HABIT_MS.find(a => a[0] === n); if (!q || !h) return null;
+  return { id, kind: 'habit', n, title: h[1], desc: habitBase(q) + ': won ' + n + ' days in a row', color: q.color };
+}
+function evalMilestones() {
+  const out = {}, first = firstDataKey(), today = todayKey(); if (!first) return out;
+  let run = 0, total = 0, perfect = 0; const hr = {};
+  for (let k = first; k <= today; k = addDays(k, 1)) {
+    const inf = dayInfo(k), rec = state.days[k];
+    if (inf.complete) { run++; total++; if (inf.wins === inf.total) perfect++; } else run = 0;
+    STREAK_MS.forEach(a => { if (run >= a[0] && !out['streak:' + a[0]]) out['streak:' + a[0]] = k; });
+    TOTAL_MS.forEach(a => { if (total >= a[0] && !out['total:' + a[0]]) out['total:' + a[0]] = k; });
+    PERFECT_MS.forEach(a => { if (perfect >= a[0] && !out['perfect:' + a[0]]) out['perfect:' + a[0]] = k; });
+    state.questions.forEach(q => {
+      const v = rec && applies(q, k) ? rec.a[q.id] : undefined;
+      hr[q.id] = (v === 1 || v === 0) && v === q.good ? (hr[q.id] || 0) + 1 : 0;
+      HABIT_MS.forEach(a => { const id = 'habit:' + q.id + ':' + a[0]; if (hr[q.id] >= a[0] && !out[id]) out[id] = k; });
+    });
+  }
+  return out;
+}
+function checkMilestones(celebrate) {
+  if (!state.milestones) state.milestones = {};
+  const found = evalMilestones(), fresh = [];
+  Object.keys(found).forEach(id => { if (!state.milestones[id]) { state.milestones[id] = found[id]; fresh.push(id); } });
+  if (!fresh.length) return;
+  save();
+  if (!celebrate) return;
+  fresh.sort((a, b) => { const A = msDef(a), B = msDef(b); return (KIND_RANK[B.kind] - KIND_RANK[A.kind]) || (B.n - A.n); });
+  const queue = fresh.filter(id => msDef(id)).slice(0, 4);
+  setTimeout(() => showCelebration(queue, true), 1150);
+}
+function allTimeCounts() {
+  let total = 0, perfect = 0;
+  Object.keys(state.days).forEach(k => { const i = dayInfo(k); if (i.complete) { total++; if (i.wins === i.total) perfect++; } });
+  return { total, perfect };
+}
+
+/* ---------- badge art ---------- */
+let badgeN = 0;
+const BADGE_ICON = {
+  streak: 'M12 2.5c.8 3.6 5.2 5.2 5.2 10a5.2 5.2 0 11-10.4 0c0-2.2 1-3.5 2.2-4.6.1 1.8.9 2.8 2 3.1-.9-3.2-.8-6 1-8.5z',
+  perfect: 'M12 2.8l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 16.8 6.6 19.7l1-6.1L3.2 9.3l6.1-.9z',
+  habit: 'M13 2.5L5.5 13.5H11l-1 8 8-11.5h-5.5z',
+  total: 'M6.5 12.5l3.6 3.6 7.4-8'
+};
+function badgeSVG(def, locked) {
+  const id = 'bd' + (++badgeN), c = def.kind === 'streak' ? ['#ffb04a', '#ff4f6d'] : def.kind === 'perfect' ? ['#ffe27a', '#ff9f1c'] : def.kind === 'total' ? ['#8fa0ff', '#9a5cff'] : [def.color || '#6ee7b7', shade(def.color || '#10b981', .5)];
+  const label = String(def.n), fs = label.length >= 4 ? 24 : label.length === 3 ? 29 : 35;
+  const txt = locked ? 'var(--muted)' : (def.kind === 'perfect' ? '#4a2a00' : '#fff');
+  const ico = def.kind === 'total'
+    ? '<path d="' + BADGE_ICON.total + '" fill="none" stroke="' + (locked ? 'var(--muted)' : '#fff') + '" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" transform="translate(36.5 13) scale(1.1)"/>'
+    : '<path d="' + BADGE_ICON[def.kind] + '" style="fill:' + (locked ? 'var(--muted)' : def.kind === 'perfect' ? '#4a2a00' : '#fff') + '" transform="translate(36.5 13) scale(1.1)"/>';
+  return '<svg viewBox="0 0 100 100" class="badge-svg" aria-hidden="true"><defs><linearGradient id="' + id + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c[0] + '"/><stop offset="1" stop-color="' + c[1] + '"/></linearGradient></defs>' +
+    '<circle cx="50" cy="50" r="47" ' + (locked ? 'style="fill:var(--surface2)"' : 'fill="url(#' + id + ')"') + '/>' +
+    '<circle cx="50" cy="50" r="40.5" fill="none" stroke="' + (locked ? 'var(--line)' : 'rgba(255,255,255,.55)') + '" stroke-width="2" stroke-dasharray="1.5 4.5" stroke-linecap="round"/>' +
+    (locked ? '' : '<path d="M14 40a38 38 0 0172-8" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-linecap="round"/>') +
+    ico + '<text x="50" y="' + (66 + (35 - fs) * .15) + '" text-anchor="middle" font-size="' + fs + '" font-weight="800" style="fill:' + txt + '">' + label + '</text></svg>';
+}
+
+/* ---------- celebration overlay ---------- */
+const cel = { q: [], i: 0, fresh: true, raf: 0 };
+function showCelebration(ids, fresh) {
+  if (!ids.length) return;
+  cel.q = ids; cel.i = 0; cel.fresh = !!fresh;
+  const el = $('#celebrate'); el.classList.add('open'); renderCel();
+}
+function renderCel() {
+  const id = cel.q[cel.i], def = msDef(id); if (!def) return closeCel();
+  const el = $('#celebrate'), last = cel.i === cel.q.length - 1, when = state.milestones && state.milestones[id];
+  el.innerHTML = '<canvas id="confetti"></canvas><div class="cel-card"><div class="cel-glow"></div><div class="cel-badge">' + badgeSVG(def) + '</div>' +
+    '<div class="cel-kicker">' + (cel.fresh ? 'Milestone unlocked' : 'Milestone earned') + '</div><h2>' + esc(def.title) + '</h2><p>' + esc(def.desc) + '</p>' +
+    (when ? '<div class="cel-date">' + (cel.fresh && when === todayKey() ? 'Today' : fmtDate(when, true)) + '</div>' : '') +
+    (cel.q.length > 1 ? '<div class="cel-dots">' + cel.q.map((_, i) => '<i' + (i === cel.i ? ' class="on"' : '') + '></i>').join('') + '</div>' : '') +
+    '<button type="button" class="btn primary" data-act="celNext">' + (last ? (cel.fresh ? 'Keep going' : 'Close') : 'Next') + '</button></div>';
+  Sound.play(cel.fresh ? 'milestone' : 'tick');
+  if (cel.fresh) startConfetti();
+}
+function closeCel() {
+  stopConfetti(); const el = $('#celebrate'); el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.innerHTML = ''; }, 450);
+}
+function stopConfetti() { cancelAnimationFrame(cel.raf); cel.raf = 0; }
+function startConfetti() {
+  stopConfetti(); const c = $('#confetti'); if (!c || reducedMotion()) return;
+  const W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1); c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const parts = Array.from({ length: 120 }, (_, i) => ({ x: W / 2 + (Math.random() - .5) * 80, y: H * .42, vx: (Math.random() - .5) * 13, vy: -(7 + Math.random() * 11), s: 5 + Math.random() * 6, c: PALETTE[(Math.random() * 28) | 0], r: Math.random() * 6, vr: (Math.random() - .5) * .5, round: i % 3 === 0 }));
+  let last = performance.now(), age = 0;
+  (function frame(t) {
+    const dt = Math.min(2.2, (t - last) / 16.7); last = t; age += dt * 16.7; g.clearRect(0, 0, W, H);
+    parts.forEach(p => {
+      p.vy += .28 * dt; p.vx *= .992; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+      g.globalAlpha = clamp(1 - (age - 2300) / 1300, 0, 1); g.fillStyle = p.c; g.save(); g.translate(p.x, p.y); g.rotate(p.r);
+      if (p.round) { g.beginPath(); g.arc(0, 0, p.s / 2, 0, 7); g.fill(); } else g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2);
+      g.restore();
+    });
+    if (age < 3600) cel.raf = requestAnimationFrame(frame); else g.clearRect(0, 0, W, H);
+  })(last);
+}
+
+/* ---------- trophy case (Trends) ---------- */
+function trophyCard(sc) {
+  const got = state.milestones || {}, cnt = allTimeCounts();
+  const group = (title, kind) => {
+    const items = MS_DEFS.filter(d => d.kind === kind);
+    return '<div class="tg-h">' + title + '</div><div class="trophies">' + items.map(d => '<button type="button" class="trophy' + (got[d.id] ? '' : ' locked') + '" data-act="badge" data-id="' + d.id + '">' + badgeSVG(d, !got[d.id]) + '<span>' + esc(d.title) + '</span></button>').join('') + '</div>';
+  };
+  const habitIds = Object.keys(got).filter(id => id.startsWith('habit:')).map(msDef).filter(Boolean).sort((a, b) => b.n - a.n);
+  const earnedN = MS_DEFS.filter(d => got[d.id]).length + habitIds.length;
+  const nextOf = (list, kind) => list.find(a => !got[kind + ':' + a[0]]);
+  const nS = nextOf(STREAK_MS, 'streak'), nT = nextOf(TOTAL_MS, 'total'), nP = nextOf(PERFECT_MS, 'perfect');
+  const prog = (lbl, cur, n, color) => '<div class="hrow" style="--c:' + color + ';--w:' + Math.min(100, Math.round(cur / n * 100)) + '%"><div class="hn"><i></i><span>' + lbl + '</span></div><div class="hp">' + cur + '/' + n + '</div><div class="tr"><i></i></div></div>';
+  let next = '';
+  if (nS) next += prog('Next: ' + nS[1], Math.min(sc.cur, nS[0]), nS[0], '#ff8a3d');
+  if (nT) next += prog('Next: ' + nT[1], Math.min(cnt.total, nT[0]), nT[0], '#8a8dff');
+  if (nP) next += prog('Next: ' + nP[1], Math.min(cnt.perfect, nP[0]), nP[0], '#ffc02e');
+  return '<div class="card"><h3>Trophy case</h3><div class="cap">' + earnedN + ' milestone' + (earnedN === 1 ? '' : 's') + ' earned, all-time. Tap a badge to see it.</div>' + next +
+    group('Streaks', 'streak') + group('Check-ins', 'total') + group('Perfect days', 'perfect') +
+    (habitIds.length ? '<div class="tg-h">Habit streaks</div><div class="trophies">' + habitIds.map(d => '<button type="button" class="trophy" data-act="badge" data-id="' + d.id + '">' + badgeSVG(d) + '<span>' + esc(d.desc.split(':')[0]) + '</span></button>').join('') + '</div>' : '') + '</div>';
+}
+
+/* ============================================================
+   RECAP ("Wrapped"-style week / month / year in review)
+   ============================================================ */
+const recapId = (view, r) => view + ':' + r.start;
+function isCompletePeriod(r) { const t = todayKey(); return r.end < t || (r.end === t && dayInfo(t).complete); }
+const WORD = { week: 'week', month: 'month', year: 'year' };
+function periodTitle(view, r) {
+  const s = parseKey(r.start), e = parseKey(r.end);
+  if (view === 'year') return String(s.getFullYear());
+  if (view === 'month') return MONTHS[s.getMonth()];
+  return fmtDate(r.start) + ' – ' + (s.getMonth() !== e.getMonth() ? fmtDate(r.end) : e.getDate());
+}
+
+function recapCard(view, r) {
+  const today = todayKey(), keys = rangeKeys(r.start, r.end).filter(k => k <= today);
+  const n = keys.filter(k => dayInfo(k).any).length; if (!n) return '';
+  const ok = isCompletePeriod(r), title = { week: 'Week', month: 'Month', year: 'Year' }[view] + ' in review';
+  const sub = ok ? 'Play your ' + periodTitle(view, r) + ' recap' : (r.end === today ? 'Finish today’s check-in to unlock' : 'Unlocks after ' + fmtDate(r.end) + '’s check-in');
+  return '<button type="button" class="recap-card' + (ok ? '' : ' lock') + '" data-act="openRecap" data-v="' + view + '" data-a="' + r.start + '"' + (ok ? '' : ' aria-disabled="true"') + '>' +
+    '<span class="rcc-ico">' + (ok ? '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>' : '<svg viewBox="0 0 24 24" class="lk"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>') + '</span>' +
+    '<span class="rcc-t"><b>' + title + '</b><small>' + esc(sub) + '</small></span></button>';
+}
+function pendingRecap() {
+  const today = todayKey();
+  for (const view of ['year', 'month', 'week']) {
+    let r = periodRange(view, today);
+    if (!isCompletePeriod(r)) r = periodRange(view, shiftAnchor(view, today, -1));
+    if (state.recapSeen[recapId(view, r)]) continue;
+    const n = rangeKeys(r.start, r.end).filter(k => k <= today && dayInfo(k).any).length;
+    if (n >= (view === 'week' ? 3 : 5)) return { view, r };
+  }
+  return null;
+}
+function renderBanner() {
+  const el = $('#qbanner'), p = pendingRecap();
+  if (!p) { el.innerHTML = ''; return; }
+  const title = p.view === 'year' ? 'Your ' + periodTitle('year', p.r) + ' in review' : p.view === 'month' ? 'Your ' + periodTitle('month', p.r) + ' in review' : 'Your week in review';
+  const sub = p.view === 'week' ? periodTitle('week', p.r) + ' · tap to watch' : 'Tap to watch your recap';
+  el.innerHTML = '<div class="banner"><button type="button" class="banner-main" data-act="openRecap" data-v="' + p.view + '" data-a="' + p.r.start + '"><span class="rcc-ico"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span><span class="rcc-t"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></span></button>' +
+    '<button type="button" class="banner-x" data-act="bannerX" data-id="' + recapId(p.view, p.r) + '" aria-label="Dismiss"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>';
+}
+
+function buildRecap(view, anchor) {
+  const today = todayKey(), r = periodRange(view, anchor), keys = rangeKeys(r.start, r.end).filter(k => k <= today);
+  const infos = {}; keys.forEach(k => infos[k] = dayInfo(k));
+  const data = keys.filter(k => infos[k].any), R = { view, r, id: recapId(view, r), keys, infos, data };
+  R.done = keys.filter(k => infos[k].complete);
+  R.perfect = keys.filter(k => infos[k].complete && infos[k].wins === infos[k].total).length;
+  R.answers = data.reduce((s, k) => s + infos[k].answered, 0);
+  R.avg = data.length ? mean(data.map(k => infos[k].score)) : null;
+  const pr = periodRange(view, shiftAnchor(view, r.start, -1)), pd = rangeKeys(pr.start, pr.end).filter(k => k <= today && dayInfo(k).any);
+  R.prevAvg = pd.length >= 2 ? mean(pd.map(k => dayInfo(k).score)) : null;
+  const minA = view === 'week' ? 2 : view === 'month' ? 3 : 7;
+  R.rates = habitRates(keys).filter(o => o.a >= minA).sort((a, b) => b.rate - a.rate || b.a - a.a);
+  let run = 0, best = 0, end = null;
+  keys.forEach(k => { if (infos[k].complete) { run++; if (run > best) { best = run; end = k; } } else run = 0; });
+  R.run = best; R.runEnd = end; R.runStart = best ? addDays(end, -(best - 1)) : null;
+  let hb = null;
+  state.questions.forEach(q => { let n = 0; keys.forEach(k => { const rec = state.days[k], v = rec && applies(q, k) ? rec.a[q.id] : undefined; if ((v === 1 || v === 0) && v === q.good) { n++; if (!hb || n > hb.n) hb = { q, n }; } else n = 0; }); });
+  R.habitRun = hb;
+  R.bestDay = data.reduce((b, k) => !b || infos[k].score > infos[b].score ? k : b, null);
+  const ws = state.settings.weekStart, byDow = Array.from({ length: 7 }, () => []), byMon = Array.from({ length: 12 }, () => []);
+  data.forEach(k => { const d = parseKey(k); byDow[d.getDay()].push(infos[k].score); byMon[d.getMonth()].push(infos[k].score); });
+  R.dowOrder = Array.from({ length: 7 }, (_, i) => (i + ws) % 7);
+  R.dow = R.dowOrder.map(d => byDow[d].length ? mean(byDow[d]) : null);
+  R.mon = byMon.map(a => a.length ? mean(a) : null);
+  const wkend = [].concat(byDow[0], byDow[6]), wkday = [].concat(byDow[1], byDow[2], byDow[3], byDow[4], byDow[5]);
+  R.wkendDiff = wkend.length >= 2 && wkday.length >= 3 ? mean(wkend) - mean(wkday) : 0;
+  R.movers = []; R.halfGain = 0;
+  if (view !== 'week' && keys.length >= 14) {
+    const mid = Math.floor(keys.length / 2), a = keys.slice(0, mid), b = keys.slice(mid), m1 = {}; habitRates(a).forEach(o => m1[o.q.id] = o);
+    R.movers = habitRates(b).filter(o => m1[o.q.id] && o.a >= 3 && m1[o.q.id].a >= 3).map(o => ({ q: o.q, from: m1[o.q.id].rate, to: o.rate, d: o.rate - m1[o.q.id].rate })).sort((x, y) => y.d - x.d);
+    const da = a.filter(k => infos[k].any), db = b.filter(k => infos[k].any);
+    if (da.length >= 3 && db.length >= 3) R.halfGain = mean(db.map(k => infos[k].score)) - mean(da.map(k => infos[k].score));
+  }
+  R.trophies = Object.keys(state.milestones || {}).filter(id => state.milestones[id] >= r.start && state.milestones[id] <= r.end && msDef(id)).sort((a, b) => (KIND_RANK[msDef(b).kind] - KIND_RANK[msDef(a).kind]) || (msDef(b).n - msDef(a).n));
+  R.notes = data.filter(k => hasNote(k)).sort((a, b) => infos[b].score - infos[a].score || (a < b ? -1 : 1)).slice(0, 3).sort();
+  R.noteCount = keys.filter(k => hasNote(k)).length;
+  return R;
+}
+function personaOf(R) {
+  const rate = R.done.length / Math.max(1, R.keys.length);
+  if (R.avg >= .85) return ['The Machine', 'Nearly every habit, nearly every day. Are you sure you’re not a robot?'];
+  if (R.keys.length >= 5 && rate >= .9) return ['The Clockwork', 'You showed up almost every single day. Reliable is a superpower.'];
+  if (R.halfGain >= .08) return ['The Climber', 'You got stronger as it went. That trend line points up and to the right.'];
+  if (R.wkendDiff >= .08) return ['The Weekend Warrior', 'You save your best for the days off. Rest and win. Respect.'];
+  if (R.wkendDiff <= -.08) return ['The Weekday Pro', 'Routine is your fuel. When the structure is there, you thrive.'];
+  if (R.avg >= .65) return ['The Steady Hand', 'No drama, just solid progress. Slow and steady keeps winning.'];
+  return ['The Fresh Starter', 'Every check-in is a new beginning, and you keep beginning. That’s the whole game.'];
+}
+
+const RC_BG = [['#3b1fa3', '#d9338f'], ['#0a5c8a', '#14b39b'], ['#a8301a', '#f0922a'], ['#1b2b97', '#4a86ff'], ['#0f6b3f', '#6fa31c'], ['#661b6e', '#ff6a5e']];
+const rcBg = (i, a) => 'linear-gradient(165deg,' + RC_BG[i % RC_BG.length][0] + ',' + RC_BG[i % RC_BG.length][1] + ')';
+const cnt = (n, suf) => '<span class="cnt" data-n="' + n + '" data-suf="' + (suf || '') + '">0' + (suf || '') + '</span>';
+
+function buildSlides(R) {
+  const S = [], v = R.view, word = WORD[v], title = periodTitle(v, R.r);
+  const prevWord = v === 'week' ? 'last week' : v === 'month' ? 'last month' : 'last year';
+  let bgi = 0;
+  const add = (html, o) => S.push(Object.assign({ html, dur: 6500, bg: rcBg(bgi++) }, o || {}));
+  // 1 intro
+  S.push({ dur: 4800, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
+    '<div class="rc-kicker">Done · Recap</div><div class="rc-hero">' + esc(title) + '</div><div class="rc-title">in review</div><div class="rc-sub">Let’s see how your ' + word + ' went.</div><div class="rc-hint">Tap to continue</div>' });
+  // 2 showing up
+  let viz = '';
+  if (v === 'year') viz = '<div class="rc-bar"><i style="--w:' + pct(R.done.length / Math.max(1, R.keys.length)) + '%"></i></div>';
+  else {
+    const lead = v === 'month' ? (parseKey(R.r.start).getDay() - state.settings.weekStart + 7) % 7 : 0;
+    viz = '<div class="rc-dots">' + '<i class="e"></i>'.repeat(lead) + R.keys.map((k, i) => '<i class="' + (R.infos[k].complete ? 'on' : R.infos[k].any ? 'part' : '') + '" style="--d:' + i + '"></i>').join('') + '</div>';
+  }
+  add('<div class="rc-kicker">Showing up</div><div class="rc-big">' + cnt(R.done.length) + '</div><div class="rc-title">full check-in' + (R.done.length === 1 ? '' : 's') + '</div>' + viz +
+    '<div class="rc-sub">out of ' + R.keys.length + ' days · ' + R.answers.toLocaleString() + ' answers logged</div>');
+  // 3 score
+  const avgP = pct(R.avg), C = 326.7;
+  let chip = '';
+  if (R.prevAvg != null) { const d = avgP - pct(R.prevAvg); chip = '<div class="rc-chip">' + (d > 0 ? '▲ +' + d + ' pts' : d < 0 ? '▼ ' + d + ' pts' : 'Same as') + ' vs ' + prevWord + '</div>'; }
+  add('<div class="rc-kicker">Habit win rate</div><div class="rc-ringwrap"><svg class="rc-ring" viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="p" cx="60" cy="60" r="52" style="--off:' + (C * (1 - R.avg)).toFixed(1) + '"/></svg><div class="rc-ringtxt">' + cnt(avgP, '%') + '</div></div>' +
+    '<div class="rc-title">of your habits won</div>' + chip + '<div class="rc-sub">' + (R.perfect ? R.perfect + ' perfect day' + (R.perfect === 1 ? '' : 's') + ' with every habit won' : 'Every day is a fresh shot at a perfect one') + '</div>');
+  // 4 top habit
+  if (R.rates.length) {
+    const t = R.rates[0], rest = R.rates.slice(1, 3);
+    S.push({ dur: 6800, bg: 'linear-gradient(165deg,' + shade(t.q.color, .38) + ',' + shade(t.q.color, .72) + ')', html:
+      '<div class="rc-kicker">Your top habit</div><div class="rc-habit" style="--c:' + t.q.color + '">' + esc(habitName(t.q)) + '</div><div class="rc-big sm">' + cnt(pct(t.rate), '%') + '</div><div class="rc-sub">of the days you answered</div>' +
+      (rest.length ? '<div class="rc-list">' + rest.map((o, i) => '<div class="rc-row"><span class="rk">' + (i + 2) + '</span><span class="nm">' + esc(habitName(o.q)) + '</span><b>' + pct(o.rate) + '%</b></div>').join('') + '</div>' : '') });
+  }
+  // 5 streak
+  if (R.run >= 2 || (R.habitRun && R.habitRun.n >= 3)) {
+    add('<div class="rc-kicker">On a roll</div>' + (R.run >= 2 ? '<div class="rc-big">' + cnt(R.run) + '</div><div class="rc-title">days in a row</div><div class="rc-sub">' + fmtDate(R.runStart) + ' → ' + fmtDate(R.runEnd) + ', every question answered</div>' : '<div class="rc-title">Streak machine</div>') +
+      (R.habitRun && R.habitRun.n >= 3 ? '<div class="rc-card"><small>Longest habit streak</small><b style="--c:' + R.habitRun.q.color + '"><i></i>' + esc(habitName(R.habitRun.q)) + '</b><span>' + R.habitRun.n + ' days in a row</span></div>' : ''));
+  }
+  // 6 timing
+  const dowHave = R.dow.filter(x => x != null).length, monHave = R.mon.filter(x => x != null).length;
+  if (v === 'week' && R.data.length >= 2) {
+    const bd = R.bestDay, d = parseKey(bd);
+    add('<div class="rc-kicker">Your best day</div><div class="rc-hero sm">' + WEEKDAYS[d.getDay()] + '</div><div class="rc-sub">' + pct(R.infos[bd].score) + '% of your habits won, ' + fmtDate(bd) + '</div>' + rcBars(R.keys.map(k => R.infos[k].any ? R.infos[k].score : null), R.keys.map(k => WEEKDAYS[parseKey(k).getDay()].charAt(0)), R.keys.indexOf(bd)));
+  } else if (v === 'month' && dowHave >= 3) {
+    const mx = Math.max(...R.dow.map(x => x == null ? -1 : x)), bi = R.dow.indexOf(mx), bd = R.bestDay;
+    add('<div class="rc-kicker">Your power day</div><div class="rc-hero sm">' + WEEKDAYS[R.dowOrder[bi]] + 's</div><div class="rc-sub">averaged ' + pct(mx) + '% · best single day: ' + fmtDate(bd) + ' (' + pct(R.infos[bd].score) + '%)</div>' + rcBars(R.dow, R.dowOrder.map(d => WEEKDAYS[d].charAt(0)), bi));
+  } else if (v === 'year' && monHave >= 3) {
+    const mx = Math.max(...R.mon.map(x => x == null ? -1 : x)), bi = R.mon.indexOf(mx);
+    add('<div class="rc-kicker">Your best month</div><div class="rc-hero sm">' + MONTHS[bi] + '</div><div class="rc-sub">You averaged ' + pct(mx) + '% that month</div>' + rcBars(R.mon, MONTHS.map(m => m.charAt(0)), bi));
+  }
+  // 7 most improved
+  const up = R.movers[0];
+  if (up && up.d >= .1) add('<div class="rc-kicker">Glow-up</div><div class="rc-title">Most improved</div><div class="rc-habit" style="--c:' + up.q.color + '">' + esc(habitName(up.q)) + '</div><div class="rc-fromto"><span>' + pct(up.from) + '%</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>' + pct(up.to) + '%</b></div><div class="rc-sub">first half → second half of the ' + word + '</div>');
+  // 8 room to grow
+  if (R.rates.length >= 4) {
+    const w = R.rates[R.rates.length - 1];
+    if (w.rate < R.rates[0].rate) add('<div class="rc-kicker">Room to grow</div><div class="rc-habit" style="--c:' + w.q.color + '">' + esc(habitName(w.q)) + '</div><div class="rc-big sm">' + cnt(pct(w.rate), '%') + '</div><div class="rc-sub">That’s your best shot at leveling up next ' + word + '. One more win a week adds up fast.</div>');
+  }
+  // 9 trophies
+  if (R.trophies.length) add('<div class="rc-kicker">Trophies</div><div class="rc-title">' + R.trophies.length + ' milestone' + (R.trophies.length === 1 ? '' : 's') + ' earned</div><div class="rc-badges">' + R.trophies.slice(0, 6).map(id => { const d = msDef(id); return '<div><div class="rb">' + badgeSVG(d) + '</div><span>' + esc(d.title) + '</span></div>'; }).join('') + '</div>' + (R.trophies.length > 6 ? '<div class="rc-sub">+' + (R.trophies.length - 6) + ' more in your trophy case</div>' : ''));
+  // 10 notes
+  if (R.notes.length) S.push({ dur: 9000, bg: rcBg(bgi++), html: '<div class="rc-kicker">Notes to self</div><div class="rc-title">Moments you wrote down</div><div class="rc-notes">' + R.notes.map(k => '<div class="rc-note"><small>' + WEEKDAYS[parseKey(k).getDay()].slice(0, 3) + ', ' + fmtDate(k) + ' · ' + pct(R.infos[k].score) + '%</small>' + esc(state.days[k].note.length > 160 ? state.days[k].note.slice(0, 157) + '…' : state.days[k].note) + '</div>').join('') + '</div>' + (R.noteCount > 3 ? '<div class="rc-sub">You wrote ' + R.noteCount + ' notes this ' + word + '</div>' : '') });
+  // 11 persona
+  const P = personaOf(R);
+  add('<div class="rc-kicker">Your ' + word + ' vibe</div><div class="rc-hero sm">' + esc(P[0]) + '</div><div class="rc-sub wide">' + esc(P[1]) + '</div>');
+  // 12 summary
+  const top = R.rates[0];
+  S.push({ dur: Infinity, last: true, bg: 'linear-gradient(165deg,var(--h1),var(--h2))', html:
+    '<div class="rc-kicker">That’s a wrap</div><div class="rc-title">' + esc(title) + '</div><div class="rc-sum"><div><b>' + R.done.length + '</b><span>check-ins</span></div><div><b>' + avgP + '%</b><span>win rate</span></div><div><b>' + R.run + '</b><span>best streak</span></div><div><b>' + R.perfect + '</b><span>perfect days</span></div></div>' +
+    (top ? '<div class="rc-card"><small>Top habit</small><b style="--c:' + top.q.color + '"><i></i>' + esc(habitName(top.q)) + '</b></div>' : '') +
+    '<div class="rc-btns"><button type="button" class="rc-btn p" data-act="rcClose">Done</button><button type="button" class="rc-btn" data-act="rcReplay">Replay</button></div>' });
+  return S;
+}
+function rcBars(vals, labels, hi) {
+  const have = vals.filter(x => x != null), mn = Math.min(...have), rg = Math.max(...have) - mn;
+  return '<div class="rc-bars">' + vals.map((x, i) => '<div class="b' + (i === hi ? ' hi' : '') + '"><i style="--h:' + (x == null ? 4 : rg < .02 ? 50 : 18 + (x - mn) / rg * 82) + 'px;--d:' + i + '"></i><span>' + labels[i] + '</span></div>').join('') + '</div>';
+}
+
+/* ---------- recap player ---------- */
+const rc = { slides: [], i: 0, el: 0, dur: 0, paused: false, raf: 0, last: 0, f: 0, R: null, down: 0, open: false, counters: [] };
+function openRecap(view, anchor) {
+  const R = buildRecap(view, anchor);
+  if (!R.data.length) { toast('No check-ins in that period yet'); return; }
+  if (!isCompletePeriod(R.r)) { toast('Not quite ready. It unlocks when the ' + WORD[view] + ' is done.'); return; }
+  rc.R = R; rc.slides = buildSlides(R); rc.i = 0; rc.open = true; rc.f = 0;
+  state.recapSeen[R.id] = 1; save();
+  const root = $('#recap');
+  root.innerHTML = '<div class="rc-bg"></div><div class="rc-bg"></div><i class="rc-blob a"></i><i class="rc-blob b"></i><i class="rc-blob c"></i>' +
+    '<div class="rc-prog">' + rc.slides.map(() => '<i><b></b></i>').join('') + '</div>' +
+    '<button type="button" class="rc-x" data-act="rcClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
+    '<div class="rc-stage"></div><div class="rc-zone l"></div><div class="rc-zone r"></div>';
+  root.classList.add('open');
+  $$('.rc-bg', root)[0].style.background = rc.slides[0].bg; $$('.rc-bg', root)[0].classList.add('on');
+  Sound.play('milestone');
+  showSlide(0, true);
+  cancelAnimationFrame(rc.raf); rc.last = performance.now(); rc.raf = requestAnimationFrame(rcLoop);
+  const zl = $('.rc-zone.l', root), zr = $('.rc-zone.r', root);
+  [[zl, -1], [zr, 1]].forEach(([z, dir]) => {
+    z.addEventListener('pointerdown', () => { rc.down = performance.now(); rc.paused = true; });
+    z.addEventListener('pointerup', () => { rc.paused = false; if (performance.now() - rc.down < 260) { if (dir > 0 && rc.i === rc.slides.length - 1) return; showSlide(rc.i + dir); } });
+    z.addEventListener('pointercancel', () => { rc.paused = false; });
+    z.addEventListener('pointerleave', () => { rc.paused = false; });
+  });
+}
+function showSlide(i, init) {
+  const n = rc.slides.length; i = clamp(i, 0, n - 1); const root = $('#recap'), st = $('.rc-stage', root), s = rc.slides[i];
+  rc.i = i; rc.el = 0; rc.dur = s.dur;
+  st.innerHTML = '<div class="rc-slide">' + s.html + '</div>';
+  $$('.rc-prog i', root).forEach((p, j) => { const b = $('b', p); b.style.transform = 'scaleX(' + (j < i ? 1 : 0) + ')'; });
+  // background cross-fade
+  const L = $$('.rc-bg', root); rc.f = 1 - rc.f; const nw = L[rc.f], old = L[1 - rc.f];
+  if (!init) { nw.style.background = s.bg; nw.style.zIndex = 2; old.style.zIndex = 1; void nw.offsetWidth; nw.classList.add('on'); clearTimeout(old._t); old._t = setTimeout(() => old.classList.remove('on'), 560); } else rc.f = 0;
+  rc.counters.forEach(cancelAnimationFrame); rc.counters = [];
+  $$('.cnt', st).forEach(el => countUp(el));
+  if (!init) Sound.play(s.last ? 'done' : 'tick');
+}
+function countUp(el) {
+  const target = Number(el.dataset.n) || 0, suf = el.dataset.suf || '';
+  if (reducedMotion() || !target) { el.textContent = target + suf; return; }
+  const t0 = performance.now(), dur = 1100;
+  (function f(t) { if (!el.isConnected) return; const p = clamp((t - t0 - 250) / dur, 0, 1), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(target * e) + suf; if (p < 1) rc.counters.push(requestAnimationFrame(f)); })(t0);
+}
+function rcLoop(t) {
+  if (!rc.open) return;
+  const dt = t - rc.last; rc.last = t;
+  if (!rc.paused && !document.hidden && rc.dur !== Infinity) {
+    rc.el += Math.min(dt, 80);
+    const b = $$('.rc-prog i b')[rc.i]; if (b) b.style.transform = 'scaleX(' + clamp(rc.el / rc.dur, 0, 1) + ')';
+    if (rc.el >= rc.dur && rc.i < rc.slides.length - 1) showSlide(rc.i + 1);
+  } else if (rc.dur === Infinity) { const b = $$('.rc-prog i b')[rc.i]; if (b) b.style.transform = 'scaleX(1)'; }
+  rc.raf = requestAnimationFrame(rcLoop);
+}
+function closeRecap() {
+  rc.open = false; cancelAnimationFrame(rc.raf); rc.counters.forEach(cancelAnimationFrame);
+  const root = $('#recap'); root.classList.remove('open'); setTimeout(() => { if (!rc.open) root.innerHTML = ''; }, 500);
+  renderBanner(); if (tab === 'trends') renderTrends(true);
+}
 
 /* ============================================================
    DEMO DATA (only with ?demo in the URL — never saved)
@@ -846,6 +1291,7 @@ function loadDemo() {
     state.days[k] = { a, done: Object.keys(a).length === ids.length ? new Date(k + 'T21:30:00').getTime() : null };
   }
   const a = {}; state.questions.slice(0, 11).forEach(q => a[q.id] = rnd() < .75 ? q.good : 1 - q.good); state.days[t] = { a, done: null };
+  state.milestones = null;
 }
 
 /* ============================================================
@@ -853,6 +1299,7 @@ function loadDemo() {
    ============================================================ */
 if (/[?&]demo/.test(location.search)) loadDemo();
 if (/[?&]theme=/.test(location.search)) state.settings.theme = (location.search.match(/theme=(\w+)/) || [])[1] || state.settings.theme;
+if (!state.milestones) { state.milestones = evalMilestones(); save(); }
 applyTheme(state.settings.theme, false);
 applyOrientation();
 $('#page-checkin').classList.add('active');
@@ -861,5 +1308,5 @@ renderCheckin('enter');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr };
+window.__done = { go, openDay, state: () => state, tr, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap };
 })();
