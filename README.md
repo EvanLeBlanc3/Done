@@ -1,4 +1,4 @@
-# Done (v1.1)
+# Done (v1.2)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -20,3 +20,7 @@ Use Settings -> Export backup file now and then.
 - Milestone celebrations + a Trophy case at the bottom of Trends
 - Optional note for every day (bottom of the Check-In list)
 - Week / Month / Year in Review recaps (Trends tab, plus a banner on Check-In when a new one is ready)
+
+## New in v1.2
+- Fixed the off-center checkmark in the top-right progress circle
+- 13 new starter questions (existing installs get them automatically, starting today; past days are unchanged)

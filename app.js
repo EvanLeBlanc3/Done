@@ -57,6 +57,8 @@ const SEED = [
   ['creatine', 'Did you take creatine?', 1],
   ['breakfast','Did you eat breakfast?', 1],
   ['walk',     'Did you take a walk?', 1],
+  ['workout',  'Did you work out?', 1],
+  ['abs',      'Did you do an ab exercise?', 1],
   ['lunch',    'Did you eat lunch?', 1],
   ['veg',      'Did you eat a vegetable?', 1],
   ['protein',  'Did you get protein?', 1],
@@ -65,27 +67,75 @@ const SEED = [
   ['read',     'Did you read a chapter of a book?', 1],
   ['photo',    'Did you take a photo with your camera?', 1],
   ['write',    'Did you write something besides a journal entry?', 1],
+  ['newthing', 'Did you try something new?', 1],
+  ['artist',   'Did you discover a new artist?', 1],
   ['joy',      'Did you do something purely for the joy of it?', 1],
+  ['compliment','Did you compliment someone?', 1],
+  ['kind',     'Did you do something kind for someone besides a compliment?', 1],
   ['dinner',   'Did you eat dinner?', 1],
   ['junk',     'Did you eat junk food?', 0],
   ['processed','Did you eat processed food?', 0],
+  ['drink',    'Did you drink alcohol?', 0],
+  ['smoke',    'Did you smoke anything?', 0],
   ['water',    'Did you drink 3 liters of water?', 1],
+  ['buy',      'Did you buy something you didn’t need?', 0],
+  ['doom',     'Did you doomscroll?', 0],
+  ['game',     'Did you play a video game?', 0],
   ['mom',      'Did you call Mom?', 1],
   ['dad',      'Did you call Dad?', 1],
   ['sibs',     'Did you call your siblings?', 1],
+  ['friend',   'Did you talk to a friend?', 1],
   ['journal',  'Did you journal?', 1],
+  ['screens',  'Did you put screens away an hour before bed?', 1],
   ['teeth_pm', 'Did you brush your teeth tonight?', 1],
   ['bed10',    'Did you go to bed before 10 PM?', 1]
 ];
-const seedQuestions = () => SEED.map((s, i) => ({ id: s[0], text: s[1], good: s[2], color: PALETTE[(i * 9) % 28], addedOn: '2000-01-01', off: [] }));
+// the original 26 ids, in their v1.0 order (their colors are fixed by this order)
+const ORIG = ['sleep','bed','teeth_am','vitamins','creatine','breakfast','walk','lunch','veg','protein','outside','skill','read','photo','write','joy','dinner','junk','processed','water','mom','dad','sibs','journal','teeth_pm','bed10'];
+const SEED_VERSION = 2;
+function hueOf(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360;
+}
+// pick the color whose hue is farthest from every color already in use
+function pickColor(used) {
+  const hs = used.map(hueOf); let best = null, bs = -1;
+  for (let h = 0; h < 360; h += 4) {
+    const sc = hs.length ? Math.min(...hs.map(u => { const d = Math.abs(u - h); return Math.min(d, 360 - d); })) : 999;
+    if (sc > bs) { bs = sc; best = h; }
+  }
+  return hsl2hex(best, 74, used.length % 2 ? 62 : 54);
+}
+const seedQuestions = () => {
+  const used = ORIG.map((_, i) => PALETTE[(i * 9) % 28]);
+  return SEED.map(s => {
+    const oi = ORIG.indexOf(s[0]); let color;
+    if (oi >= 0) color = PALETTE[(oi * 9) % 28]; else { color = pickColor(used); used.push(color); }
+    return { id: s[0], text: s[1], good: s[2], color, addedOn: '2000-01-01', off: [] };
+  });
+};
+// existing installs: slip the newer starter questions into the right spots, starting today
+function migrateSeed(st) {
+  if ((st.seedV || 1) >= SEED_VERSION) return 0;
+  const have = new Set(st.questions.map(q => q.id)), used = st.questions.map(q => q.color), today = todayKey(); let added = 0;
+  SEED.forEach((row, i) => {
+    if (ORIG.includes(row[0]) || have.has(row[0])) return;
+    let idx = st.questions.length;
+    for (let j = i - 1; j >= 0; j--) { const k = st.questions.findIndex(q => q.id === SEED[j][0]); if (k >= 0) { idx = k + 1; break; } }
+    const color = pickColor(used); used.push(color);
+    st.questions.splice(idx, 0, { id: row[0], text: row[1], good: row[2], color, addedOn: today, off: [] });
+    have.add(row[0]); added++;
+  });
+  st.seedV = SEED_VERSION; return added;
+}
 
 /* ---------- state & storage ---------- */
 const STORE = 'done.app.v1';
 let persist = true;
-const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
+const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null } });
 
 function normalize(s) {
-  const out = { v: 1, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
+  const out = { v: 1, seedV: Number(s && s.seedV) || 1, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
   qs.forEach((q, i) => {
     if (!q || !q.id || !q.text) return;
@@ -294,7 +344,7 @@ function rowHTML(q, v, i) {
 }
 function updateProgress(info, animate) {
   const ring = $('#ring'), C = 125.66;
-  $('#ringTxt').textContent = info.total ? info.answered + '/' + info.total : '–';
+  $('#ringTxt').innerHTML = info.complete ? '<svg viewBox="0 0 24 24" aria-label="Complete"><path d="M6 12.5l4 4 8-9"/></svg>' : (info.total ? info.answered + '/' + info.total : '–');
   $('#ringArc').style.strokeDashoffset = C * (1 - (info.total ? info.answered / info.total : 0));
   ring.classList.toggle('full', info.complete);
   const foot = $('#qfoot');
@@ -679,7 +729,7 @@ function closeSheet() {
 function questionSheet(id) {
   const q = id ? state.questions.find(x => x.id === id) : null;
   const used = new Set(state.questions.filter(isActive).map(x => x.color));
-  let color = q ? q.color : (PALETTE.find(c => !used.has(c)) || PALETTE[Math.floor(Math.random() * 28)]);
+  let color = q ? q.color : (PALETTE.find(c => !used.has(c)) || pickColor(state.questions.filter(isActive).map(x => x.color)));
   let good = q ? q.good : 1;
   const sw = () => PALETTE.map(c => '<button type="button" class="swatch' + (c === color ? ' on' : '') + '" style="--c:' + c + '" data-c="' + c + '" aria-label="Color ' + c + '"></button>').join('');
   const sheet = openSheet('<h2>' + (q ? 'Edit question' : 'New question') + '</h2><p class="sub">' + (q ? 'Changes apply everywhere, including past days.' : 'It will show up on your Check-In starting today.') + '</p>' +
@@ -736,10 +786,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.1</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v1.2</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, settings: state.settings }; }
 function markBackup() { state.settings.lastBackup = Date.now(); save(); if (tab === 'settings') renderSettings(); }
 async function exportBackup() {
   const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
@@ -781,6 +831,7 @@ function offerImport(text) {
 }
 function afterImport(msg) {
   if (!state.milestones) state.milestones = {};
+  migrateSeed(state);
   checkMilestones(false); save(); flush(); closeSheet(); applyTheme(state.settings.theme, true);
   Sound.play('add'); toast(msg); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); renderQuestions();
 }
@@ -1299,12 +1350,14 @@ function loadDemo() {
    ============================================================ */
 if (/[?&]demo/.test(location.search)) loadDemo();
 if (/[?&]theme=/.test(location.search)) state.settings.theme = (location.search.match(/theme=(\w+)/) || [])[1] || state.settings.theme;
+const newQs = migrateSeed(state); if (newQs) save();
 if (!state.milestones) { state.milestones = evalMilestones(); save(); }
 applyTheme(state.settings.theme, false);
 applyOrientation();
 $('#page-checkin').classList.add('active');
 setTabIndicator();
 renderCheckin('enter');
+if (newQs) setTimeout(() => toast(newQs + ' new questions added to today'), 700);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
