@@ -1,6 +1,7 @@
 /* ============================================================
    Done — daily check-in tracker
-   Plain JavaScript, no dependencies. Data lives in localStorage.
+   Plain JavaScript, no dependencies. Data lives in localStorage
+   (selfies live in IndexedDB).
    ============================================================ */
 (function () {
 'use strict';
@@ -60,6 +61,7 @@ const SEED = [
   ['cologne',  'Did you put on cologne?', 1],
   ['vitamins', 'Did you take your vitamins?', 1],
   ['creatine', 'Did you take creatine?', 1],
+  ['caffeine', 'Did you have caffeine today?', 0],
   ['breakfast','Did you eat breakfast?', 1],
   ['walk',     'Did you take a walk?', 1],
   ['steps',    'Did you hit 10K steps?', 1],
@@ -105,13 +107,14 @@ const SEED = [
 ];
 // the original 26 ids, in their v1.0 order (their colors are fixed by this order)
 const ORIG = ['sleep','bed','teeth_am','vitamins','creatine','breakfast','walk','lunch','veg','protein','outside','skill','read','photo','write','joy','dinner','junk','processed','water','mom','dad','sibs','journal','teeth_pm','bed10'];
-const SEED_VERSION = 6;
+const SEED_VERSION = 7;
 const V2_IDS = ['workout','abs','newthing','artist','compliment','kind','drink','smoke','buy','doom','game','friend','screens'];
 const V3_IDS = ['laugh','seefriend','cry'];
 const V4_IDS = ['dream','orderout'];
 const V6_IDS = ['shower','face','shave','cologne'];
+const V7_IDS = ['caffeine'];
 // only used to read older backups that predate seedSeen; any starter question added in the future counts as new (99)
-const rowVersion = id => ORIG.includes(id) ? 1 : V2_IDS.includes(id) ? 2 : V3_IDS.includes(id) ? 3 : V4_IDS.includes(id) ? 4 : V6_IDS.includes(id) ? 6 : 99;
+const rowVersion = id => ORIG.includes(id) ? 1 : V2_IDS.includes(id) ? 2 : V3_IDS.includes(id) ? 3 : V4_IDS.includes(id) ? 4 : V6_IDS.includes(id) ? 6 : V7_IDS.includes(id) ? 7 : 99;
 function hueOf(hex) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
   if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360;
@@ -158,7 +161,7 @@ let persist = true;
    New installs start at 2000-01-01 (always required). Older installs get "today", so past days keep their streaks. */
 const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null, backupNudge: true, backupSnooze: 0, memories: true, memHidden: '', moodFrom: '2000-01-01' } });
 
-/* answers: 1 = Yes, 0 = No, 2 = Skip ("doesn't apply today").  A day can also carry mood / energy (1–5) and a note. */
+/* answers: 1 = Yes, 0 = No, 2 = Skip ("doesn't apply today").  A day can also carry mood / energy (1–5), a note and a selfie flag. */
 function normalize(s) {
   const out = { v: 1, seedV: Number(s && s.seedV) || 1, seedSeen: Array.isArray(s && s.seedSeen) ? s.seedSeen.map(String) : null, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
@@ -836,10 +839,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. ' + selfieMeta() + 'On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.4</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.5</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.4', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.5', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
@@ -859,7 +862,7 @@ async function copyBackup() {
   const json = JSON.stringify(backupPayload());
   try { await navigator.clipboard.writeText(json); markBackup(); toast(countSelfies() ? 'Copied. Selfies aren’t included; use Export' : 'Backup copied to clipboard'); }
   catch (e) {
-    const sheet = openSheet('<h2>Copy backup</h2><p class="sub">Select all the text below, copy it, and save it somewhere safe (Notes works well).</p><textarea class="field" id="cpTxt" readonly></textarea><div class="btns"><button type="button" class="btn" data-act="closeSheet">Done</button></div>');
+    const sheet = openSheet('<h2>Copy backup</h2><p class="sub">Select all the text below, copy it, and save it somewhere safe (Notes works well).' + (countSelfies() ? ' Selfies aren’t included in a copied backup; use “Export backup file” for those.' : '') + '</p><textarea class="field" id="cpTxt" readonly></textarea><div class="btns"><button type="button" class="btn" data-act="closeSheet">Done</button></div>');
     const t = $('#cpTxt', sheet); t.value = json; t.focus(); t.select(); markBackup();
   }
 }
@@ -1280,7 +1283,7 @@ const CATS = [
   { id: 'people',  name: 'Connection',     emoji: '🫶', color: '#ff6fa8', ids: ['mom', 'dad', 'sibs', 'friend', 'seefriend', 'compliment', 'kind'] },
   { id: 'joy',     name: 'Joy & Feelings', emoji: '😄', color: '#ffc93c', ids: ['joy', 'laugh', 'cry'] },
   { id: 'routine', name: 'Routines',       emoji: '🛏️', color: '#4fc3f7', ids: ['bed', 'teeth_am', 'teeth_pm', 'shower', 'face', 'shave', 'cologne'] },
-  { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'buy', 'doom', 'social', 'game'] }
+  { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'caffeine', 'buy', 'doom', 'social', 'game'] }
 ];
 const catOf = q => CATS.find(c => c.ids.includes(q.id)) || OTHER_CAT;
 const fmtHour = h => { let H = Math.floor(h), M = Math.round((h - H) * 60); if (M === 60) { H++; M = 0; } const ap = H >= 12 && H < 24 ? 'PM' : 'AM'; return (H % 12 === 0 ? 12 : H % 12) + ':' + pad(M) + ' ' + ap; };
@@ -3330,7 +3333,7 @@ const actions = {
   copyBackup: () => copyBackup(),
   importFile: () => $('#fileIn').click(),
   importPaste: () => pasteSheet(),
-  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
+  erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and selfies, and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
     state = freshState(); Photos.clear(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
   }, true),
   closeSheet: () => closeSheet(),

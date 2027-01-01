@@ -1,4 +1,4 @@
-# Done (v2.4)
+# Done (v2.5)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -14,15 +14,10 @@ Open your Pages link in Safari -> Share -> Add to Home Screen.
 ## Updating
 Upload the new files over the old ones, then fully close and reopen the app (swipe it away once).
 Your data is stored on the phone (not in GitHub), so updates never erase it.
-Use Settings -> Export backup file now and then.
+Use Settings -> Export backup file now and then (it includes your selfies).
 
 ## What's new
-- v2.4: Optional selfie of the day at the end of the check-in (take one or pick one). Selfies show up in Memories and search, and "Export backup file" now includes every selfie (Copy/Paste backups don't).
-- v2.3: Four new morning questions (shower, wash face, shave, cologne). "How did today feel?" is now required: a check-in only counts as done once mood and energy are rated (days before the update stay optional, so streaks are safe).
-- v2.2: ~20 new fun recap slides (typical day, weather report, report card, movie version and more).
-- v2.1: Trend lines, vs-last-period comparisons, consistency, personal bests and more recap slides.
-- v2.0: Mood and energy ratings, speed tools, backup reminder, memories, notes search.
-- v1.9: Back to today button on Trends. App lock removed.
-- v1.7: Skip answer; save any recap slide as a picture.
-- v1.6: Save week/month/year mosaic as a photo.
-- v1.5 and earlier: recaps, trophies, notes, deep-dive Trends, themes, backup/restore.
+- v2.5: New question "Did you have caffeine today?" (a win is a No; flip it in Questions if you'd rather just track it).
+- v2.4: Optional selfie of the day; selfies are included in the exported backup file.
+- v2.3: Shower / wash face / shave / cologne questions; mood and energy are required to finish a check-in.
+- v2.2: ~20 more fun recap slides. v2.1: trend lines and comparisons. v2.0: mood, speed tools, memories, search.
