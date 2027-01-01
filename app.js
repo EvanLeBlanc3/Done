@@ -159,11 +159,11 @@ const STORE = 'done.app.v1';
 let persist = true;
 /* moodFrom: from this date on, rating mood AND energy is required to finish a day's check-in.
    New installs start at 2000-01-01 (always required). Older installs get "today", so past days keep their streaks. */
-const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null, backupNudge: true, backupSnooze: 0, memories: true, memHidden: '', moodFrom: '2000-01-01' } });
+const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), secrets: {}, wxQueue: [], settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null, backupNudge: true, backupSnooze: 0, memories: true, memHidden: '', moodFrom: '2000-01-01', freezes: true, freezeFrom: '2000-01-01', weather: false, wxAsked: false, units: /-(US|LR|BS|BZ|KY)\b/i.test(navigator.language || '') ? 'F' : 'C', cbDismiss: '' } });
 
 /* answers: 1 = Yes, 0 = No, 2 = Skip ("doesn't apply today").  A day can also carry mood / energy (1–5), a note and a selfie flag. */
 function normalize(s) {
-  const out = { v: 1, seedV: Number(s && s.seedV) || 1, seedSeen: Array.isArray(s && s.seedSeen) ? s.seedSeen.map(String) : null, questions: [], days: {}, milestones: null, recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
+  const out = { v: 1, seedV: Number(s && s.seedV) || 1, seedSeen: Array.isArray(s && s.seedSeen) ? s.seedSeen.map(String) : null, questions: [], days: {}, milestones: null, secrets: null, wxQueue: [], recapSeen: {}, settings: Object.assign(freshState().settings, (s && s.settings) || {}) };
   const qs = Array.isArray(s && s.questions) ? s.questions : [];
   qs.forEach((q, i) => {
     if (!q || !q.id || !q.text) return;
@@ -180,11 +180,15 @@ function normalize(s) {
       const d = s.days[k]; if (!d || typeof d.a !== 'object' || !d.a) return;
       const a = {}; Object.keys(d.a).forEach(id => { const v = d.a[id]; if (v === 1 || v === 0 || v === 2) a[id] = v; });
       const dd = { a, done: d.done || null }; if (typeof d.note === 'string' && d.note.trim()) dd.note = d.note.slice(0, 500); if (d.photo === true) dd.photo = true;
+      if (Array.isArray(d.cb) && d.cb.length) dd.cb = d.cb.filter(x => typeof x === 'string').slice(0, 12);
+      if (d.wx && typeof d.wx === 'object') { const w = d.wx, nn = v => (v == null || v === '' || !Number.isFinite(Number(v))) ? null : Number(v); if (nn(w.t) !== null) dd.wx = { t: nn(w.t), f: nn(w.f), c: nn(w.c) || 0, d: w.d === 0 ? 0 : 1, h: nn(w.h), w: nn(w.w), p: nn(w.p), at: nn(w.at), loc: Array.isArray(w.loc) && w.loc.length === 2 ? w.loc.map(Number) : null, a: w.a ? 1 : 0, s: w.s === 'nws' ? 'nws' : 'om' }; }
       [['mood', d.mood], ['energy', d.energy]].forEach(([key, val]) => { val = Math.round(Number(val)); if (val >= 1 && val <= 5) dd[key] = val; });
       out.days[k] = dd;
     });
   }
   if (s && s.milestones && typeof s.milestones === 'object') { out.milestones = {}; Object.keys(s.milestones).forEach(id => { if (/^\d{4}-\d{2}-\d{2}$/.test(s.milestones[id])) out.milestones[id] = s.milestones[id]; }); }
+  if (s && s.secrets && typeof s.secrets === 'object') { out.secrets = {}; Object.keys(s.secrets).forEach(id => { if (/^\d{4}-\d{2}-\d{2}$/.test(s.secrets[id])) out.secrets[id] = s.secrets[id]; }); }
+  if (s && Array.isArray(s.wxQueue)) out.wxQueue = s.wxQueue.filter(x => x && /^\d{4}-\d{2}-\d{2}$/.test(x.k || '') && Number.isFinite(Number(x.at)) && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lon))).slice(0, 20).map(x => ({ k: x.k, at: Number(x.at), lat: Number(x.lat), lon: Number(x.lon) }));
   if (s && s.recapSeen && typeof s.recapSeen === 'object') Object.keys(s.recapSeen).forEach(id => { out.recapSeen[id] = 1; });
   const t = out.settings; if (!THEMES.some(x => x.id === t.theme)) t.theme = 'midnight';
   t.volume = clamp(Number(t.volume) || 0.6, 0, 1); t.weekStart = t.weekStart === 1 ? 1 : 0; t.sound = t.sound !== false;
@@ -192,6 +196,9 @@ function normalize(s) {
   // data from before this rule existed: the rating requirement starts today, so old days keep their streaks
   const hadFrom = !!(s && s.settings && /^\d{4}-\d{2}-\d{2}$/.test(s.settings.moodFrom || ''));
   if (!hadFrom) t.moodFrom = Object.keys(out.days).length ? todayKey() : '2000-01-01';
+  const hadFz = !!(s && s.settings && /^\d{4}-\d{2}-\d{2}$/.test(s.settings.freezeFrom || ''));   // streak freezes start counting from the day you update
+  if (!hadFz) t.freezeFrom = Object.keys(out.days).length ? todayKey() : '2000-01-01';
+  t.freezes = t.freezes !== false; t.weather = t.weather === true; t.wxAsked = t.wxAsked === true; t.units = t.units === 'C' ? 'C' : 'F'; t.cbDismiss = typeof t.cbDismiss === 'string' ? t.cbDismiss : '';
   return out;
 }
 function load() {
@@ -209,7 +216,7 @@ try { if (navigator.storage && navigator.storage.persist) navigator.storage.pers
 /* ---------- question / day logic ---------- */
 const isActive = q => !(q.off.length && !q.off[q.off.length - 1].to);
 const applies = (q, k) => q.addedOn <= k && !q.off.some(r => k >= r.from && (!r.to || k < r.to));
-const dayQs = k => state.questions.filter(q => applies(q, k));
+const dayQs = k => { const d = state.days[k], qs = state.questions.filter(q => applies(q, k)); return d && d.cb && d.cb.length ? qs.filter(q => d.cb.includes(q.id)) : qs; };   // a comeback day only asks its lighter list
 const isAns = v => v === 1 || v === 0 || v === 2;
 /* A skipped question counts as answered (so the day can still be completed and streaks keep going),
    but it's neither a win nor a miss: it's left out of the score, win rates and habit streaks.
@@ -222,7 +229,7 @@ function dayInfo(k) {
   const need = total > 0 && k >= state.settings.moodFrom ? 2 : 0;
   const ratedN = need ? ((d && d.mood >= 1 ? 1 : 0) + (d && d.energy >= 1 ? 1 : 0)) : 0;
   const complete = total > 0 && answered === total && ratedN === need;
-  return { qs, a, total, answered, wins, skips, scorable, need, ratedN, prog: answered + ratedN, progTotal: total + need, any: answered > skips, complete, perfect: complete && scorable > 0 && wins === scorable, score: scorable > 0 ? wins / scorable : 0, done: d && d.done };
+  return { qs, a, total, answered, wins, skips, scorable, need, ratedN, prog: answered + ratedN, progTotal: total + need, any: answered > skips, complete, perfect: complete && scorable > 0 && wins === scorable && !(d && d.cb), score: scorable > 0 ? wins / scorable : 0, done: d && d.done };
 }
 function ensureDay(k) { return state.days[k] || (state.days[k] = { a: {}, done: null }); }
 function firstDataKey() { const ks = Object.keys(state.days).filter(k => Object.keys(state.days[k].a).length); return ks.sort()[0] || null; }
@@ -376,7 +383,7 @@ function renderCheckin(anim) {
   void list.offsetWidth;
   if (anim) list.classList.add(anim === 'enter' ? 'enter' : anim);
   updateProgress(info, false);
-  renderNote(k); renderMood(k); renderPhoto(k); renderBanner(); renderBackupBanner(); renderMemory();
+  renderStatus(); renderNote(k); renderMood(k); renderPhoto(k); renderWx(k); renderBanner(); renderBackupBanner(); renderMemory();
   $('#checkinScroll').scrollTop = 0;
 }
 const ybCls = (q, b, v) => 'yb ' + (b === 1 ? 'yes' : b === 0 ? 'no' : 'skip') + (b === v ? ' sel ' + (b === 2 ? 'skp' : b === q.good ? 'win' : 'loss') : '');
@@ -447,7 +454,7 @@ function setAnswer(row, val) {
     if (sel) { void b.offsetWidth; b.classList.add('pop'); }
   });
   updateProgress(after, true); renderMood(viewKey);
-  if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250); }
+  if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); onCompleted(viewKey); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250); }
   else { Sound.play(val === 1 ? 'yes' : val === 0 ? 'no' : 'skip'); if (!before.complete && after.answered === after.total && before.answered < before.total) nudgeRating(after); }
 }
 function changeDay(delta) {
@@ -461,6 +468,7 @@ function openDay(k) {
   if (tab === 'checkin') renderCheckin('enter'); else { go('checkin'); }
 }
 function onResume() {
+  wxRetry();
   const t = todayKey();
   if (followToday && viewKey !== t) { viewKey = t; if (tab === 'checkin') renderCheckin('enter'); }
   else if (tab === 'checkin') { renderBackupBanner(); renderMemory(); }
@@ -498,15 +506,7 @@ function mosaic(k, cols, qsOverride) {
   return '<div class="mosaic" style="--cols:' + cols + '">' + cells + '</div>';
 }
 
-function overallStreaks() {
-  const today = todayKey(), first = firstDataKey(); if (!first) return { cur: 0, best: 0 };
-  let cur = 0, k = today;
-  if (!dayInfo(k).complete) k = addDays(k, -1);
-  while (k >= first && dayInfo(k).complete) { cur++; k = addDays(k, -1); }
-  let best = 0, run = 0;
-  for (let d = first; d <= today; d = addDays(d, 1)) { if (dayInfo(d).complete) { run++; best = Math.max(best, run); } else run = 0; }
-  return { cur, best };
-}
+function overallStreaks() { return scanStreak(); }   // streak freezes are part of the streak, see scanStreak()
 function habitStreaks() {
   const today = todayKey(), first = firstDataKey(); const res = [];
   if (!first) return res;
@@ -560,7 +560,7 @@ function renderTrends(keepScroll) {
     '<div class="stat hero"><div class="n">' + done + '</div><div class="l">Check-ins done</div><div class="s">of ' + elapsed.length + ' days this ' + periodWord + '</div></div>' +
     '<div class="stat"><div class="n">' + (avg == null ? '–' : pct(avg) + '%') + '</div><div class="l">Average score</div><div class="s">habits won per day</div></div>' +
     '<div class="stat"><div class="n">' + perfect + '</div><div class="l">Perfect days</div><div class="s">every habit won</div></div>' +
-    '<div class="stat"><div class="n">' + sc.cur + (sc.cur >= 3 ? ' 🔥' : '') + '</div><div class="l">Day streak</div><div class="s">best ever: ' + sc.best + '</div></div></div>';
+    '<div class="stat"><div class="n">' + sc.cur + (sc.cur >= 3 ? ' 🔥' : '') + '</div><div class="l">Day streak</div><div class="s">best ever: ' + sc.best + (state.settings.freezes !== false ? ' · ❄️ ' + sc.bank : '') + '</div></div></div>';
 
   // --- Day blocks ---
   h += '<div class="card"><div class="card-hd"><h3>' + (view === 'year' ? 'Your year in blocks' : 'Day blocks') + '</h3><button type="button" class="photo-btn" data-act="xpOpen" aria-label="Save as a photo"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 016.5 6h1.2l1.1-1.6A1.5 1.5 0 0110 3.8h4a1.5 1.5 0 011.2.6L16.3 6h1.2A2.5 2.5 0 0120 8.5v8a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg>Save photo</button></div><div class="cap">' +
@@ -570,9 +570,9 @@ function renderTrends(keepScroll) {
     h += keys.map(k => {
       const d = parseKey(k), inf = infos[k], fut = k > today, qs = fut ? state.questions.filter(isActive) : dayQs(k);
       return '<button type="button" class="wrow' + (k === today ? ' today' : '') + '" data-act="openDay" data-day="' + k + '"' + (fut ? ' disabled' : '') + '>' +
-        '<div class="wl"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + '</b><span>' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot"></em>' : '') + '</div>' +
+        '<div class="wl"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + '</b><span>' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot"></em>' : '') + wxMini(k) + '</div>' +
         (fut ? '<div class="mosaic" style="--cols:' + cols + '">' + qs.map(() => '<i class="n"></i>').join('') + '</div>' : mosaic(k, Math.ceil(Math.max(1, qs.length) / 2))) +
-        '<div class="wr' + (inf && inf.complete ? ' cmp' : '') + '">' + (inf && inf.any ? pct(inf.score) + '%' : '—') + '</div></button>';
+        '<div class="wr' + (inf && inf.complete ? ' cmp' : '') + '">' + (inf && inf.any ? pct(inf.score) + '%' : sc.frozen[k] ? '❄️' : '—') + '</div></button>';
     }).join('');
   } else if (view === 'month') {
     const first = parseKey(r.start), lead = (first.getDay() - state.settings.weekStart + 7) % 7, cols = Math.ceil(Math.sqrt(Math.max(1, state.questions.filter(isActive).length)));
@@ -581,7 +581,7 @@ function renderTrends(keepScroll) {
     for (let i = 0; i < lead; i++) h += '<div class="mtile blank"></div>';
     keys.forEach(k => {
       const inf = infos[k], d = parseKey(k), fut = k > today;
-      h += '<button type="button" class="mtile' + (fut ? ' fut' : '') + (k === today ? ' today' : '') + (inf && inf.complete ? ' cmp' : '') + '" data-act="openDay" data-day="' + k + '"><span class="dn">' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot abs"></em>' : '') +
+      h += '<button type="button" class="mtile' + (fut ? ' fut' : '') + (k === today ? ' today' : '') + (inf && inf.complete ? ' cmp' : '') + '" data-act="openDay" data-day="' + k + '"><span class="dn">' + d.getDate() + '</span>' + (hasNote(k) ? '<em class="ndot abs"></em>' : '') + wxMini(k, true) +
         (inf && inf.any ? mosaic(k, cols) : '') + '</button>';
     });
     h += '</div>';
@@ -605,6 +605,7 @@ function renderTrends(keepScroll) {
     h += '</div><div class="legend">Rough day <i style="opacity:.25"></i><i style="opacity:.5"></i><i style="opacity:.75"></i><i></i> Great day</div>';
   }
   h += '</div>';
+  h += selfieCard();
 
   if (!withData.length && !totalDataDays) {
     h += '<div class="card"><div class="empty" style="padding:18px 8px"><b>Trends are warming up</b>Finish a few check-ins and your patterns, streaks and habit stats will show up here.</div></div>';
@@ -632,6 +633,7 @@ function renderTrends(keepScroll) {
   }
 
   h += moodCard(view, r, elapsed);
+  h += weatherCard(view, r, elapsed);
 
   // --- Habit board ---
   const rates = habitRates(elapsed).sort((a, b) => b.rate - a.rate || b.a - a.a);
@@ -766,7 +768,7 @@ function moveQ(id, dir) {
 /* ---------- sheets ---------- */
 function openSheet(html) {
   const root = $('#sheets');
-  root.classList.toggle('top', !!(typeof rc !== 'undefined' && rc.open));   // sit above the recap player when opened from it
+  root.classList.toggle('top', !!((typeof rc !== 'undefined' && rc.open) || (typeof sf !== 'undefined' && sf.open)));   // sit above the recap player when opened from it
   root.innerHTML = '<div class="backdrop" data-act="closeSheet"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>' + html + '</div>';
   void root.offsetWidth; root.classList.add('open');
   return $('.sheet', root);
@@ -834,15 +836,21 @@ function renderSettings() {
     '<div class="set-row"><div>Week starts on</div><div class="seg" id="wkSeg" style="--n:2;--i:' + s.weekStart + ';width:150px"><button type="button" data-act="weekStart" data-v="0" class="' + (s.weekStart === 0 ? 'on' : '') + '">Sun</button><button type="button" data-act="weekStart" data-v="1" class="' + (s.weekStart === 1 ? 'on' : '') + '">Mon</button><i class="seg-ind"></i></div></div>' +
     '<div class="set-row"><div>Backup reminder<small>Nudge me on Check-In if I haven’t backed up in 2 weeks</small></div><label class="sw"><input type="checkbox" id="bkSw"' + (s.backupNudge ? ' checked' : '') + '><i></i></label></div>' +
     '<div class="set-row"><div>Memories<small>Show “a year ago today” on Check-In</small></div><label class="sw"><input type="checkbox" id="memSw"' + (s.memories ? ' checked' : '') + '><i></i></label></div></div>';
+  h += '<div class="sect">Streaks & weather</div><div class="card">' +
+    '<div class="set-row"><div>Streak freezes<small>Earn one per 7 check-ins in a row. They cover missed days automatically</small></div><label class="sw"><input type="checkbox" id="frzSw"' + (s.freezes !== false ? ' checked' : '') + '><i></i></label></div>' +
+    '<div class="set-row"><div>Log the weather<small>Notes the temperature and conditions where you are when you finish a check-in</small></div><label class="sw"><input type="checkbox" id="wxSw"' + (s.weather ? ' checked' : '') + '><i></i></label></div>' +
+    '<div class="set-row"><div>Temperature</div><div class="seg" id="unitSeg" style="--n:2;--i:' + (s.units === 'C' ? 1 : 0) + ';width:150px"><button type="button" data-act="units" data-v="F" class="' + (s.units !== 'C' ? 'on' : '') + '">°F</button><button type="button" data-act="units" data-v="C" class="' + (s.units === 'C' ? 'on' : '') + '">°C</button><i class="seg-ind"></i></div></div>' +
+    (s.weather ? '<div class="btns" style="margin-top:6px"><button type="button" class="btn" data-act="wxTest">Check the weather now</button></div>' : '') +
+    '<div class="meta">Weather comes from Open-Meteo (free, no account), with the U.S. National Weather Service as a backup. To look it up, your location is sent to them and nothing else. Done keeps only the weather and your location rounded to about 100 m, on this phone and in your backups.</div></div>';
   h += '<div class="sect">Backup & restore</div><div class="card"><div class="btns">' +
     '<button type="button" class="btn primary" data-act="export">' + icoUp + 'Export backup file</button>' +
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
-    '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. ' + selfieMeta() + 'On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.5</div>';
+    '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, weather, your trophies and secrets, and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. ' + selfieMeta() + 'On iPhone, choose “Save to Files” in the share sheet.</div></div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.6</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.5', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, secrets: state.secrets, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.6', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
@@ -886,15 +894,16 @@ function offerImport(text) {
     Object.keys(inc.days).forEach(k => {
       const l = state.days[k] || (state.days[k] = { a: {}, done: null }), s = inc.days[k];
       Object.assign(l.a, s.a); l.done = s.done || l.done;
-      if (s.note) l.note = s.note; if (s.mood) l.mood = s.mood; if (s.energy) l.energy = s.energy;
+      if (s.wx) l.wx = s.wx; if (s.cb) l.cb = s.cb; if (s.note) l.note = s.note; if (s.mood) l.mood = s.mood; if (s.energy) l.energy = s.energy;
     });
-    state.milestones = Object.assign({}, state.milestones || {}, inc.milestones || {}); Object.assign(state.recapSeen, inc.recapSeen || {});
+    state.milestones = Object.assign({}, state.milestones || {}, inc.milestones || {}); state.secrets = Object.assign({}, state.secrets || {}, inc.secrets || {}); Object.assign(state.recapSeen, inc.recapSeen || {});
     const pc = await importPhotos(ph, false);
     afterImport('Backup merged' + (pc ? ' · ' + pc + ' selfie' + (pc === 1 ? '' : 's') : ''));
   });
 }
 function afterImport(msg) {
   if (!state.milestones) state.milestones = {};
+  if (!state.secrets) state.secrets = {};
   const added = migrateSeed(state);
   if (added) msg += ' · ' + added + ' new starter question' + (added === 1 ? '' : 's') + ' added';
   if (!state.settings.lastBackup) state.settings.lastBackup = Date.now();   // you just restored from a backup, so there's no need to nag right away
@@ -965,6 +974,7 @@ TOTAL_MS.forEach(a => MS_DEFS.push({ id: 'total:' + a[0], kind: 'total', n: a[0]
 PERFECT_MS.forEach(a => MS_DEFS.push({ id: 'perfect:' + a[0], kind: 'perfect', n: a[0], title: a[1], desc: a[0] === 1 ? 'A day where every single habit was a win' : a[0] + ' days with every habit won' }));
 const KIND_RANK = { streak: 3, perfect: 2, total: 1, habit: 0 };
 function msDef(id) {
+  if (id.startsWith('secret:')) { const sd = SECRET_DEFS.find(x => x.id === id.slice(7)); return sd ? { id, kind: 'secret', n: 0, title: sd.title, desc: sd.desc, emoji: sd.emoji } : null; }
   const f = MS_DEFS.find(d => d.id === id); if (f) return f;
   const m = /^habit:(.+):(\d+)$/.exec(id); if (!m) return null;
   const q = state.questions.find(x => x.id === m[1]), n = Number(m[2]), h = HABIT_MS.find(a => a[0] === n); if (!q || !h) return null;
@@ -972,11 +982,11 @@ function msDef(id) {
 }
 function evalMilestones() {
   const out = {}, first = firstDataKey(), today = todayKey(); if (!first) return out;
-  let run = 0, total = 0, perfect = 0; const hr = {};
+  let total = 0, perfect = 0; const hr = {}, scn = scanStreak();
   for (let k = first; k <= today; k = addDays(k, 1)) {
     const inf = dayInfo(k), rec = state.days[k];
-    if (inf.complete) { run++; total++; if (inf.perfect) perfect++; } else run = 0;
-    STREAK_MS.forEach(a => { if (run >= a[0] && !out['streak:' + a[0]]) out['streak:' + a[0]] = k; });
+    if (inf.complete) { total++; if (inf.perfect) perfect++; }
+    const rn = scn.runAt[k] || 0; STREAK_MS.forEach(a => { if (rn >= a[0] && !out['streak:' + a[0]]) out['streak:' + a[0]] = k; });
     TOTAL_MS.forEach(a => { if (total >= a[0] && !out['total:' + a[0]]) out['total:' + a[0]] = k; });
     PERFECT_MS.forEach(a => { if (perfect >= a[0] && !out['perfect:' + a[0]]) out['perfect:' + a[0]] = k; });
     state.questions.forEach(q => {
@@ -989,13 +999,15 @@ function evalMilestones() {
 }
 function checkMilestones(celebrate) {
   if (!state.milestones) state.milestones = {};
-  const found = evalMilestones(), fresh = [];
+  if (!state.secrets) state.secrets = {};
+  const found = evalMilestones(), fresh = [], sfound = evalSecrets(), sfresh = [];
   Object.keys(found).forEach(id => { if (!state.milestones[id]) { state.milestones[id] = found[id]; fresh.push(id); } });
-  if (!fresh.length) return;
+  Object.keys(sfound).forEach(id => { if (!state.secrets[id]) { state.secrets[id] = sfound[id]; sfresh.push('secret:' + id); } });
+  if (!fresh.length && !sfresh.length) return;
   save();
   if (!celebrate) return;
   fresh.sort((a, b) => { const A = msDef(a), B = msDef(b); return (KIND_RANK[B.kind] - KIND_RANK[A.kind]) || (B.n - A.n); });
-  const queue = fresh.filter(id => msDef(id)).slice(0, 4);
+  const queue = fresh.filter(id => msDef(id)).slice(0, 4).concat(sfresh.filter(id => msDef(id)).slice(0, 3));
   setTimeout(() => showCelebration(queue, true), 1150);
 }
 function allTimeCounts() {
@@ -1013,6 +1025,7 @@ const BADGE_ICON = {
   total: 'M6.5 12.5l3.6 3.6 7.4-8'
 };
 function badgeSVG(def, locked) {
+  if (def.kind === 'secret') return secretBadge(def, locked);
   const id = 'bd' + (++badgeN), c = def.kind === 'streak' ? ['#ffb04a', '#ff4f6d'] : def.kind === 'perfect' ? ['#ffe27a', '#ff9f1c'] : def.kind === 'total' ? ['#8fa0ff', '#9a5cff'] : [def.color || '#6ee7b7', shade(def.color || '#10b981', .5)];
   const label = String(def.n), fs = label.length >= 4 ? 24 : label.length === 3 ? 29 : 35;
   const txt = locked ? 'var(--muted)' : (def.kind === 'perfect' ? '#4a2a00' : '#fff');
@@ -1028,16 +1041,22 @@ function badgeSVG(def, locked) {
 
 /* ---------- celebration overlay ---------- */
 const cel = { q: [], i: 0, fresh: true, raf: 0 };
+function celDots() {
+  const card = $('#celebrate .cel-card'); if (!card) return; const b = $('.btn', card); let d = $('.cel-dots', card);
+  if (!d) { d = document.createElement('div'); d.className = 'cel-dots'; card.insertBefore(d, b); }
+  d.innerHTML = cel.q.map((_, i) => '<i' + (i === cel.i ? ' class="on"' : '') + '></i>').join(''); if (b) b.textContent = 'Next';
+}
 function showCelebration(ids, fresh) {
   if (!ids.length) return;
+  if (fresh && cel.fresh && $('#celebrate').classList.contains('open')) { ids.forEach(id => { if (!cel.q.includes(id)) cel.q.push(id); }); celDots(); return; }   // something unlocked while a celebration is showing: add it to the queue
   cel.q = ids; cel.i = 0; cel.fresh = !!fresh;
   const el = $('#celebrate'); el.classList.add('open'); renderCel();
 }
 function renderCel() {
   const id = cel.q[cel.i], def = msDef(id); if (!def) return closeCel();
-  const el = $('#celebrate'), last = cel.i === cel.q.length - 1, when = state.milestones && state.milestones[id];
+  const el = $('#celebrate'), last = cel.i === cel.q.length - 1, when = id.startsWith('secret:') ? (state.secrets || {})[id.slice(7)] : state.milestones && state.milestones[id];
   el.innerHTML = '<canvas id="confetti"></canvas><div class="cel-card"><div class="cel-glow"></div><div class="cel-badge">' + badgeSVG(def) + '</div>' +
-    '<div class="cel-kicker">' + (cel.fresh ? 'Milestone unlocked' : 'Milestone earned') + '</div><h2>' + esc(def.title) + '</h2><p>' + esc(def.desc) + '</p>' +
+    '<div class="cel-kicker">' + (def.kind === 'secret' ? (cel.fresh ? 'Secret achievement unlocked' : 'Secret achievement') : cel.fresh ? 'Milestone unlocked' : 'Milestone earned') + '</div><h2>' + esc(def.title) + '</h2><p>' + esc(def.desc) + '</p>' +
     (when ? '<div class="cel-date">' + (cel.fresh && when === todayKey() ? 'Today' : fmtDate(when, true)) + '</div>' : '') +
     (cel.q.length > 1 ? '<div class="cel-dots">' + cel.q.map((_, i) => '<i' + (i === cel.i ? ' class="on"' : '') + '></i>').join('') + '</div>' : '') +
     '<button type="button" class="btn primary" data-act="celNext">' + (last ? (cel.fresh ? 'Keep going' : 'Close') : 'Next') + '</button></div>';
@@ -1084,7 +1103,7 @@ function trophyCard(sc) {
   if (nP) next += prog('Next: ' + nP[1], Math.min(cnt.perfect, nP[0]), nP[0], '#ffc02e');
   return '<div class="card"><h3>Trophy case</h3><div class="cap">' + earnedN + ' milestone' + (earnedN === 1 ? '' : 's') + ' earned, all-time. Tap a badge to see it.</div>' + next +
     group('Streaks', 'streak') + group('Check-ins', 'total') + group('Perfect days', 'perfect') +
-    (habitIds.length ? '<div class="tg-h">Habit streaks</div><div class="trophies">' + habitIds.map(d => '<button type="button" class="trophy" data-act="badge" data-id="' + d.id + '">' + badgeSVG(d) + '<span>' + esc(d.desc.split(':')[0]) + '</span></button>').join('') + '</div>' : '') + '</div>';
+    (habitIds.length ? '<div class="tg-h">Habit streaks</div><div class="trophies">' + habitIds.map(d => '<button type="button" class="trophy" data-act="badge" data-id="' + d.id + '">' + badgeSVG(d) + '<span>' + esc(d.desc.split(':')[0]) + '</span></button>').join('') + '</div>' : '') + secretSection() + '</div>';
 }
 
 /* ============================================================
@@ -1975,7 +1994,7 @@ function extendRecap(R) {
   const sw = R.data.length >= 5 ? biggestSwings(k, R.infos) : { up: null, dn: null };
   R.swing = sw.up && sw.dn && sw.up.d >= .1 && sw.dn.d <= -.1 ? sw : null;
   R.pairs = habitPairs(k);
-  R.ghost = state.questions.map(q => { let bl = 0, dys = 0; R.data.forEach(x => { if (!applies(q, x)) return; dys++; if (!isAns(R.infos[x].a[q.id])) bl++; }); return { q, bl, dys }; }).filter(o => o.bl >= 3 && o.dys >= 5).sort((a, b) => b.bl / b.dys - a.bl / a.dys || b.bl - a.bl).slice(0, 3);
+  R.ghost = state.questions.map(q => { let bl = 0, dys = 0; R.data.forEach(x => { if (!applies(q, x)) return; const cbx = state.days[x] && state.days[x].cb; if (cbx && cbx.length && !cbx.includes(q.id)) return; dys++; if (!isAns(R.infos[x].a[q.id])) bl++; }); return { q, bl, dys }; }).filter(o => o.bl >= 3 && o.dys >= 5).sort((a, b) => b.bl / b.dys - a.bl / a.dys || b.bl - a.bl).slice(0, 3);
   const wmap = {}; hr.forEach(o => wmap[o.q.id] = o.w); R.tallyItems = tallyItems(wmap); R.stepWins = wmap.steps || 0;
   R.clean = hr.filter(o => o.q.good === 0 && o.a >= 2).sort((a, b) => b.rate - a.rate || b.a - a.a);
   R.ident = R.cats.length >= 3 ? R.cats.slice(0, 2).map(o => ({ c: o.c, rate: o.rate, idn: IDENTITY[o.c.id] || IDENTITY.other })) : null;
@@ -1986,6 +2005,9 @@ function extendRecap(R) {
   R.eWk = null;
   if (v !== 'week') { const e = energyByWeekday(k); if (e.filter(o => o.n >= 2).length >= 4) R.eWk = e; }
   R.bestWords = bestDayWords(k, R.infos);
+  const wd = k.filter(x => state.days[x] && state.days[x].wx); R.wxs = null; R.wxVs = null;
+  if (wd.length >= 3) { const cnt = {}; wd.forEach(x => { const g = wxGroup(state.days[x].wx.c); cnt[g] = (cnt[g] || 0) + 1; }); const hot = wd.reduce((b, x) => state.days[x].wx.t > state.days[b].wx.t ? x : b), cold = wd.reduce((b, x) => state.days[x].wx.t < state.days[b].wx.t ? x : b); R.wxs = { n: wd.length, avg: mean(wd.map(x => state.days[x].wx.t)), hot: { k: hot, t: state.days[hot].wx.t }, cold: { k: cold, t: state.days[cold].wx.t }, cnt, wet: (cnt.rain || 0) + (cnt.snow || 0) + (cnt.storm || 0), storm: cnt.storm || 0 }; }
+  if (wd.length >= 8) { const g = wxStats(wd), rows = Object.keys(g).filter(x => g[x].n >= 2).map(x => ({ id: x, n: g[x].n, sc: mean(g[x].sc), mo: g[x].mo.length >= 2 ? mean(g[x].mo) : null })).sort((a, b) => b.sc - a.sc); if (rows.length >= 2) R.wxVs = rows; }
   R.seasons = v === 'year' ? seasonStats(R) : null;
   R.monthSwing = null;
   if (v === 'year') { const mv = R.mon.map((x, i) => ({ x, i })).filter(o => o.x != null); if (mv.length >= 3) { const hi = mv.reduce((b, o) => o.x > b.x ? o : b), lo = mv.reduce((b, o) => o.x < b.x ? o : b); if (hi.i !== lo.i && hi.x - lo.x >= .04) R.monthSwing = { hi, lo }; } }
@@ -2099,6 +2121,17 @@ function buildSlides(R) {
   if (R.eWk) {
     const ord = R.dowOrder, vals = ord.map(d => R.eWk[d].n >= 2 ? R.eWk[d].avg : null); let hi = -1, lo = -1; vals.forEach((x, i) => { if (x == null) return; if (hi < 0 || x > vals[hi]) hi = i; if (lo < 0 || x < vals[lo]) lo = i; });
     if (hi >= 0 && hi !== lo) add('<div class="rc-kicker">Energy by weekday</div><div class="rc-hero sm">' + WEEKDAYS[ord[hi]] + 's</div><div class="rc-sub">charge you up the most (energy ' + fmt1(vals[hi]) + '). Lowest: ' + WEEKDAYS[ord[lo]] + 's at ' + fmt1(vals[lo]) + '.</div>' + rcBars(vals, ord.map(d => WEEKDAYS[d].charAt(0)), hi));
+  }
+
+  // the weather you checked in through
+  if (R.wxs) {
+    const X = R.wxs, topG = Object.keys(X.cnt).sort((a, b) => X.cnt[b] - X.cnt[a])[0];
+    add('<div class="rc-kicker">Weather report</div><div class="rc-title">What you checked in through</div><div class="rc-tiles">' + tileT(fmtTempU(X.avg), 'average temperature') + tile(X.wet, '🌧️ rainy or snowy days') + tileT(fmtTempU(X.hot.t), '🔥 warmest · ' + fmtDate(X.hot.k)) + tileT(fmtTempU(X.cold.t), '🥶 coldest · ' + fmtDate(X.cold.k)) + '</div>' +
+      '<div class="rc-sub">Noted at the end of ' + X.n + ' check-ins. Most common: ' + WXG[topG][1] + ' ' + WXG[topG][0].toLowerCase() + ' (' + X.cnt[topG] + ' days).' + (X.storm ? ' You finished ' + X.storm + ' in a thunderstorm.' : '') + '</div>', { dur: 6500 });
+  }
+  if (R.wxVs) {
+    add('<div class="rc-kicker">Weather vs you</div><div class="rc-title">How the weather went with your days</div><div class="rc-list">' + R.wxVs.slice(0, 4).map(o => lrow(WXG[o.id][1], WXG[o.id][0], o.n + ' days' + (o.mo != null ? ' · mood ' + fmt1(o.mo) : ''), pct(o.sc) + '%')).join('') + '</div>' +
+      '<div class="rc-sub">You scored best on ' + WXG[R.wxVs[0].id][0].toLowerCase() + ' days. A pattern, not proof.</div>', { dur: 6500 });
   }
 
   // by the numbers, then the real-world tally and clean days
@@ -2985,7 +3018,7 @@ function setRating(kind, v) {
   save(); renderMood(viewKey); updateProgress(after, true);
   const sel = $('#qmood .rate-b.sel[data-kind="' + kind + '"]'); if (sel) sel.classList.add('pop');
   if (after.complete && !before.complete) {   // the last thing left was the rating: that finishes the check-in
-    Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250);
+    Sound.play('done'); burst(); toast('Check-in logged ✓'); onCompleted(viewKey); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250);
   } else Sound.play(cleared ? 'clear' : 'tick');
 }
 
@@ -3034,7 +3067,7 @@ function applySkipRest() {
     row.className = 'q ' + rowCls(q, v); $$('.yb', row).forEach(b => { const bv = Number(b.dataset.a); b.className = ybCls(q, bv, v); b.setAttribute('aria-pressed', bv === v); });
   });
   updateProgress(after, true); renderMood(k);
-  if (after.complete && !before.complete) { Sound.play('done'); burst(); toast(n + ' skipped · check-in logged ✓'); checkMilestones(true); }
+  if (after.complete && !before.complete) { Sound.play('done'); burst(); toast(n + ' skipped · check-in logged ✓'); onCompleted(k); }
   else { Sound.play('skip'); if (!nudgeRating(after)) toast(n + ' skipped'); }
 }
 
@@ -3148,7 +3181,7 @@ function highlight(text, words) {
 }
 function findItem(k, words) {
   const rec = state.days[k], inf = dayInfo(k), d = parseKey(k), m = rated(k, 'mood'), e = rated(k, 'energy'), note = rec.note || '';
-  return '<button type="button" class="fd-item" data-act="fdGo" data-day="' + k + '"><div class="fd-h"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true) + '</b>' + (inf.any ? '<span class="pill">' + pct(inf.score) + '%</span>' : '') + (m ? faceIcon(m) : '') + (e ? barsIcon(e) : '') + '</div>' +
+  return '<button type="button" class="fd-item" data-act="fdGo" data-day="' + k + '"><div class="fd-h"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true) + '</b>' + (inf.any ? '<span class="pill">' + pct(inf.score) + '%</span>' : '') + (m ? faceIcon(m) : '') + (e ? barsIcon(e) : '') + (rec.wx ? '<span class="pill">' + wxInfo(rec.wx).emoji + ' ' + fmtTemp(rec.wx.t) + '</span>' : '') + '</div>' +
     (rec.photo ? '<img class="fd-img" data-ph="' + k + '" alt="">' : '') + (note ? '<p>' + highlight(note, words) + '</p>' : '<p class="none">No note</p>') + '</button>';
 }
 function renderFindResults() { renderFindResults0(); hydratePhotos($('#fdRes')); }
@@ -3297,6 +3330,487 @@ function phRemoveAsk(k) {
 [['#phCamIn'], ['#phPickIn']].forEach(a => $(a[0]).addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; phHandle(f, ph.target || viewKey); ph.target = null; }));
 
 /* ============================================================
+   STREAK FREEZES
+   Earn one freeze for every 7 full check-ins in a row (hold up to 2, start with 1).
+   If you miss day(s), freezes cover the gap automatically, but only when you have
+   enough to cover the WHOLE gap, so a freeze is never wasted on a streak that breaks anyway.
+   Everything is re-computed from your check-in history, so nothing extra is stored and
+   finishing a missed day later simply gives the freeze back.
+   ============================================================ */
+const FREEZE_CAP = 2, FREEZE_EVERY = 7;
+function scanStreak() {
+  const st = state.settings, on = st.freezes !== false, from = st.freezeFrom || '2000-01-01', first = firstDataKey(), today = todayKey();
+  const out = { cur: 0, best: 0, bank: on ? 1 : 0, credit: 0, earned: 0, used: 0, frozen: {}, frozenList: [], runAt: {} };
+  if (!first) return out;
+  const keys = rangeKeys(first, today), comp = {}; keys.forEach(k => { comp[k] = dayInfo(k).complete; });
+  let run = 0, credit = 0, bank = out.bank;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (comp[k]) {
+      run++; credit++; out.best = Math.max(out.best, run); out.runAt[k] = run;
+      if (on && k >= from && credit >= FREEZE_EVERY) { credit = 0; if (bank < FREEZE_CAP) { bank++; out.earned++; } }
+      continue;
+    }
+    if (k === today) { out.runAt[k] = run; continue; }   // today isn't over yet
+    let j = i; while (j < keys.length && keys[j] !== today && !comp[keys[j]]) j++;   // the whole run of missed days
+    const gap = j - i;
+    if (on && k >= from && run > 0 && gap <= bank) {
+      for (let m = i; m < j; m++) { out.frozen[keys[m]] = 1; out.frozenList.push(keys[m]); out.runAt[keys[m]] = run; }
+      bank -= gap; out.used += gap;
+    } else { for (let m = i; m < j; m++) out.runAt[keys[m]] = 0; run = 0; credit = 0; }
+    i = j - 1;
+  }
+  out.cur = run; out.bank = bank; out.credit = credit;
+  return out;
+}
+function frzSheet() {
+  const sc = scanStreak(), on = state.settings.freezes !== false;
+  const recent = sc.frozenList.slice(-5).reverse().map(k => '<div class="mv-row"><i style="--c:#7fd4ff"></i><span>' + esc(WEEKDAYS[parseKey(k).getDay()] + ', ' + fmtDate(k, true)) + '<small>A freeze covered this day</small></span><b>❄️</b></div>').join('');
+  openSheet('<h2>Streak freezes</h2><p class="sub">' + (on ? 'A freeze protects your streak when you miss a day. They kick in on their own.' : 'Streak freezes are off. Turn them on in Settings.') + '</p>' +
+    '<div class="frz-big"><span>❄️</span><b>' + sc.bank + '</b><small>of ' + FREEZE_CAP + ' in your bank</small></div>' +
+    (on ? '<div class="hrow" style="--c:#7fd4ff;--w:' + Math.round(sc.credit / FREEZE_EVERY * 100) + '%"><div class="hn"><i></i><span>Next freeze</span></div><div class="hp">' + sc.credit + '/' + FREEZE_EVERY + ' check-ins</div><div class="tr"><i></i></div></div>' : '') +
+    '<div class="tg-h">How it works</div><div class="meta" style="margin-top:0">• Earn 1 freeze for every ' + FREEZE_EVERY + ' full check-ins in a row.<br>• Hold up to ' + FREEZE_CAP + '. You start with 1.<br>• Miss a day and a freeze covers it automatically, but only if you have enough to cover every missed day in a row. Otherwise the streak resets and your freezes are kept.<br>• Finish a covered day later and you get the freeze back.</div>' +
+    (recent ? '<div class="tg-h">Recently used</div>' + recent : '') +
+    '<div class="btns"><button type="button" class="btn" data-act="closeSheet">Got it</button></div>');
+}
+
+/* ============================================================
+   COMEBACK MODE
+   Been away 2+ days? Offer a lighter check-in: your 5 easiest habits + how you feel.
+   It counts as a full check-in (and restarts your streak), with no guilt.
+   ============================================================ */
+function lastCompleteBefore(k) {
+  const ks = Object.keys(state.days).filter(x => x < k).sort().reverse();
+  for (const x of ks) if (dayInfo(x).complete) return x;
+  return null;
+}
+function easiestHabits(n) {
+  const today = todayKey(), keys = rangeKeys(addDays(today, -90), addDays(today, -1)), act = state.questions.filter(q => isActive(q) && applies(q, today));
+  const rates = {}; habitRates(keys).forEach(o => { rates[o.q.id] = o; });
+  const ranked = act.map((q, i) => ({ q, i, o: rates[q.id] })).filter(x => x.o && x.o.a >= 5).sort((a, b) => b.o.rate - a.o.rate || b.o.a - a.o.a).map(x => x.q);
+  const pick = ranked.slice(0, n); act.forEach(q => { if (pick.length < n && !pick.includes(q)) pick.push(q); });
+  return act.filter(q => pick.includes(q)).map(q => q.id);   // keep the usual time-of-day order
+}
+function comebackOffer() {
+  const t = todayKey(); if (viewKey !== t || state.settings.cbDismiss === t) return null;
+  const d = state.days[t]; if (d && d.cb) return null;
+  if (dayInfo(t).answered > 0) return null;
+  if (state.questions.filter(isActive).length < 8) return null;
+  if (Object.keys(state.days).filter(x => x < t && dayInfo(x).complete).length < 7) return null;
+  const last = lastCompleteBefore(t); if (!last) return null;
+  const missed = diffDays(t, last) - 1; return missed >= 2 ? { missed, last } : null;
+}
+function cbStart() {
+  const t = todayKey(), ids = easiestHabits(5); if (!ids.length) return;
+  ensureDay(t).cb = ids; save(); Sound.play('add'); toast('Comeback check-in: just ' + ids.length + ' questions today'); renderCheckin('enter');
+}
+function cbEnd() {
+  const d = state.days[viewKey]; if (!d || !d.cb) return;
+  delete d.cb; if (!dayInfo(viewKey).complete) d.done = null;
+  save(); Sound.play('tick'); renderCheckin('enter');
+}
+
+/* ============================================================
+   STATUS STRIP (streak + freezes + comeback + weather prompts)
+   ============================================================ */
+function renderStatus() {
+  const el = $('#qstatus'); if (!el) return;
+  const k = viewKey, today = todayKey(), sc = scanStreak(), on = state.settings.freezes !== false, d = state.days[k];
+  ui.earned = sc.earned;
+  if (state.settings.weather && k === today && !ui.wxWarm) { ui.wxWarm = true; getPosition().catch(() => {}); }   // lets the iPhone ask for location now, not in the middle of the finish celebration
+  let h = '<div class="schips"><button type="button" class="schip" data-act="frzInfo"><span>🔥</span><b>' + sc.cur + '</b> day streak</button>' +
+    (on ? '<button type="button" class="schip" data-act="frzInfo"><span>❄️</span><b>' + sc.bank + '</b> freeze' + (sc.bank === 1 ? '' : 's') + '</button>' : '') + '</div>';
+  if (sc.frozen[k]) h += '<div class="cb-card frz-note"><div class="cb-t"><span>❄️</span><div><b>A freeze covered this day</b><small>Your streak is safe. Finish this check-in now and the freeze goes back in your bank.</small></div></div></div>';
+  if (d && d.cb) h += '<div class="cb-card cb-on"><div class="cb-t"><span>🌱</span><div><b>Comeback check-in</b><small>Just ' + d.cb.length + ' questions ' + (k === today ? 'today' : 'on this day') + '. It still counts as a full check-in.</small></div></div><button type="button" class="btn sm" data-act="cbEnd">Do the full list instead</button></div>';
+  const off = comebackOffer();
+  if (off) h += '<div class="cb-card"><div class="cb-t"><span>🌱</span><div><b>Welcome back</b><small>It’s been ' + off.missed + ' days since your last check-in. No guilt, no lecture.</small></div></div><p>Start light: your 5 easiest habits plus how you feel. It counts as a full check-in today and restarts your streak.</p><div class="btns two"><button type="button" class="btn primary" data-act="cbStart">Lighter check-in</button><button type="button" class="btn" data-act="cbSkip">Full check-in</button></div></div>';
+  if (!off && !(d && d.cb) && !state.settings.weather && !state.settings.wxAsked && k === today && Object.keys(state.days).filter(x => Object.keys(state.days[x].a).length).length >= 3)
+    h += '<div class="cb-card"><div class="cb-t"><span>🌤️</span><div><b>Log the weather?</b><small>When you finish a check-in, Done can note the temperature and conditions where you are. It needs your location.</small></div></div><div class="btns two"><button type="button" class="btn primary" data-act="wxOn">Turn on</button><button type="button" class="btn" data-act="wxLater">Not now</button></div></div>';
+  el.innerHTML = h;
+}
+// everything that happens the moment a check-in becomes complete
+function onCompleted(k) {
+  const before = ui.earned == null ? 0 : ui.earned;
+  checkMilestones(true);
+  const sc = scanStreak();
+  if (sc.earned > before) setTimeout(() => toast('❄️ You earned a streak freeze'), 2600);
+  ui.earned = sc.earned; renderStatus();
+  captureWeather(k);
+}
+
+/* ============================================================
+   WEATHER — noted at the moment you finish a check-in, where you are
+   Primary: Open-Meteo (free, no key, no account). Backup (U.S. only): the National Weather
+   Service API (weather.gov), the U.S. government's free public weather service.
+   Stored in °C / km/h and shown in your chosen units.
+   ============================================================ */
+const WMO = {
+  0: ['Clear', '☀️', '🌙', 'clear'], 1: ['Mostly clear', '🌤️', '🌙', 'clear'], 2: ['Partly cloudy', '⛅', '☁️', 'cloud'], 3: ['Overcast', '☁️', '☁️', 'cloud'],
+  45: ['Fog', '🌫️', '🌫️', 'fog'], 48: ['Freezing fog', '🌫️', '🌫️', 'fog'],
+  51: ['Light drizzle', '🌦️', '🌧️', 'rain'], 53: ['Drizzle', '🌦️', '🌧️', 'rain'], 55: ['Heavy drizzle', '🌧️', '🌧️', 'rain'], 56: ['Freezing drizzle', '🌧️', '🌧️', 'rain'], 57: ['Freezing drizzle', '🌧️', '🌧️', 'rain'],
+  61: ['Light rain', '🌦️', '🌧️', 'rain'], 63: ['Rain', '🌧️', '🌧️', 'rain'], 65: ['Heavy rain', '🌧️', '🌧️', 'rain'], 66: ['Freezing rain', '🌧️', '🌧️', 'rain'], 67: ['Freezing rain', '🌧️', '🌧️', 'rain'],
+  71: ['Light snow', '🌨️', '🌨️', 'snow'], 73: ['Snow', '❄️', '❄️', 'snow'], 75: ['Heavy snow', '❄️', '❄️', 'snow'], 77: ['Snow grains', '🌨️', '🌨️', 'snow'],
+  80: ['Light showers', '🌦️', '🌧️', 'rain'], 81: ['Showers', '🌧️', '🌧️', 'rain'], 82: ['Heavy showers', '🌧️', '🌧️', 'rain'], 85: ['Snow showers', '🌨️', '🌨️', 'snow'], 86: ['Heavy snow showers', '❄️', '❄️', 'snow'],
+  95: ['Thunderstorm', '⛈️', '⛈️', 'storm'], 96: ['Thunderstorm with hail', '⛈️', '⛈️', 'storm'], 99: ['Severe thunderstorm', '⛈️', '⛈️', 'storm']
+};
+const WXG = { clear: ['Clear', '☀️', '#ffc93c'], cloud: ['Cloudy', '☁️', '#9aa1c9'], fog: ['Fog', '🌫️', '#8fa3b0'], rain: ['Rain', '🌧️', '#4fa8ff'], snow: ['Snow', '❄️', '#9fe3ff'], storm: ['Storms', '⛈️', '#a78bfa'] };
+function wxRow(c) { if (WMO[c]) return WMO[c]; const keys = Object.keys(WMO).map(Number).sort((a, b) => a - b); let best = 0; keys.forEach(x => { if (x <= c) best = x; }); return WMO[best]; }
+const wxGroup = c => wxRow(Number(c) || 0)[3];
+function wxInfo(w) { const r = wxRow(Number(w.c) || 0); return { label: r[0], emoji: w.d === 0 ? r[2] : r[1], group: r[3] }; }
+const wxMetric = () => state.settings.units === 'C';
+const r1 = v => v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10) / 10;
+const fmtTemp = c => c == null ? '–' : Math.round(wxMetric() ? c : c * 9 / 5 + 32) + '°';
+const fmtTempU = c => c == null ? '–' : Math.round(wxMetric() ? c : c * 9 / 5 + 32) + '°' + (wxMetric() ? 'C' : 'F');
+const fmtWind = k => k == null ? '–' : wxMetric() ? Math.round(k) + ' km/h' : Math.round(k * 0.621371) + ' mph';
+const wxUi = {};
+const wxMini = (k, abs) => { const w = state.days[k] && state.days[k].wx; return w ? '<i class="wxm' + (abs ? ' abs' : '') + '">' + wxInfo(w).emoji + '</i>' : ''; };
+
+// plain GET requests with no custom headers, so the browser never needs a CORS pre-flight
+async function fetchJson(url, ms) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms || 9000);
+  try { const res = await fetch(url, { signal: ac.signal }); if (!res.ok) throw new Error('HTTP ' + res.status); return await res.json(); }
+  finally { clearTimeout(t); }
+}
+function getPosition() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej({ code: 0 });
+    navigator.geolocation.getCurrentPosition(p => res(p.coords), e => rej(e), { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 });
+  });
+}
+const OM_VARS = 'temperature_2m,apparent_temperature,relative_humidity_2m,is_day,precipitation,weather_code,wind_speed_10m';
+async function wxOpenMeteo(lat, lon, at) {
+  const base = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) + '&timezone=auto';
+  const pack = c => ({ t: c.temperature_2m, f: c.apparent_temperature, h: c.relative_humidity_2m, d: c.is_day, p: c.precipitation, c: c.weather_code, w: c.wind_speed_10m, s: 'om' });
+  if (!at) {
+    const j = await fetchJson(base + '&current=' + OM_VARS), c = j && j.current;
+    if (!c || c.temperature_2m == null) throw new Error('no data'); return pack(c);
+  }
+  // a reading for a moment that has already passed: the closest hour
+  const days = Math.min(92, Math.max(1, Math.ceil((Date.now() - at) / 864e5) + 1));
+  const j = await fetchJson(base + '&hourly=' + OM_VARS + '&past_days=' + days + '&forecast_days=1'), hr = j && j.hourly;
+  if (!hr || !hr.time) throw new Error('no data');
+  const key = new Date(at + (j.utc_offset_seconds || 0) * 1000).toISOString().slice(0, 13) + ':00', i = hr.time.indexOf(key);
+  if (i < 0 || hr.temperature_2m[i] == null) throw new Error('no hour');
+  const c = {}; Object.keys(hr).forEach(n => { if (n !== 'time') c[n] = hr[n][i]; }); return pack(c);
+}
+function nwsCode(t) {
+  t = String(t || '').toLowerCase();
+  if (/thunder/.test(t)) return 95; if (/snow|flurr|sleet|blizzard/.test(t)) return 73; if (/freezing rain|ice/.test(t)) return 66;
+  if (/drizzle/.test(t)) return 53; if (/rain|shower/.test(t)) return 63; if (/fog|mist|haze|smoke/.test(t)) return 45;
+  if (/overcast|mostly cloudy/.test(t)) return 3; if (/partly|cloud/.test(t)) return 2; if (/mostly clear|mostly sunny|fair/.test(t)) return 1; return 0;
+}
+async function wxNWS(lat, lon) {
+  const p = await fetchJson('https://api.weather.gov/points/' + lat.toFixed(4) + ',' + lon.toFixed(4), 9000);
+  const su = p && p.properties && p.properties.observationStations; if (!su) throw new Error('no stations');
+  const sl = await fetchJson(su, 9000), feats = ((sl && sl.features) || []).slice(0, 3);
+  for (const f of feats) {
+    try {
+      const o = await fetchJson('https://api.weather.gov/stations/' + f.properties.stationIdentifier + '/observations/latest', 9000), q = o && o.properties;
+      if (!q || !q.temperature || q.temperature.value == null) continue;
+      const feels = q.heatIndex && q.heatIndex.value != null ? q.heatIndex.value : q.windChill && q.windChill.value != null ? q.windChill.value : q.temperature.value, hr = new Date().getHours();
+      return { t: q.temperature.value, f: feels, h: q.relativeHumidity && q.relativeHumidity.value != null ? Math.round(q.relativeHumidity.value) : null, d: hr >= 6 && hr < 19 ? 1 : 0, p: 0, c: nwsCode(q.textDescription), w: q.windSpeed && q.windSpeed.value != null ? q.windSpeed.value : null, s: 'nws' };
+    } catch (e) { /* try the next station */ }
+  }
+  throw new Error('no observation');
+}
+async function fetchWeather(lat, lon, at) {
+  try { return await wxOpenMeteo(lat, lon, at); }
+  catch (e) {
+    const us = lat >= 17 && lat <= 72 && lon <= -64 && lon >= -180;   // the National Weather Service covers the U.S. and its territories
+    if (us && !at) return await wxNWS(lat, lon);
+    throw e;
+  }
+}
+function packWx(w, lat, lon, at, approx) {
+  return { t: r1(w.t), f: r1(w.f != null ? w.f : w.t), c: Number(w.c) || 0, d: w.d === 0 ? 0 : 1, h: w.h == null ? null : Math.round(w.h), w: r1(w.w), p: r1(w.p), at, loc: [Math.round(lat * 1000) / 1000, Math.round(lon * 1000) / 1000], a: approx ? 1 : 0, s: w.s === 'nws' ? 'nws' : 'om' };
+}
+function wxWindowOk(k) {   // only for a check-in finished on its own day (or before 5 AM the next morning)
+  const [y, m, d] = k.split('-').map(Number), s = new Date(y, m - 1, d).getTime(), n = Date.now(); return n >= s && n < s + 29 * 36e5;
+}
+function wxPaint(k) { if (tab === 'checkin' && k === viewKey) renderWx(k); }
+async function captureWeather(k) {
+  if (!state.settings.weather || !wxWindowOk(k)) return;
+  const d = ensureDay(k), at = d.done || Date.now();
+  wxUi[k] = { s: 'loading' }; wxPaint(k);
+  let pos; try { pos = await getPosition(); } catch (e) { wxUi[k] = { s: e && e.code === 1 ? 'denied' : 'nopos' }; wxPaint(k); return; }
+  await wxFinish(k, pos.latitude, pos.longitude, at, null);
+}
+async function wxFinish(k, lat, lon, at, retryAt) {
+  try {
+    const w = await fetchWeather(lat, lon, retryAt), approx = !!retryAt;
+    ensureDay(k).wx = packWx(w, lat, lon, at, approx);
+    state.wxQueue = (state.wxQueue || []).filter(q => q.k !== k); delete wxUi[k]; save(); wxPaint(k);
+    checkMilestones(true); return true;
+  } catch (e) {
+    if (!(state.wxQueue || []).some(q => q.k === k)) (state.wxQueue = state.wxQueue || []).push({ k, at, lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000 });
+    wxUi[k] = { s: 'error' }; save(); wxPaint(k); return false;
+  }
+}
+let wxBusy = false;
+async function wxRetry() {   // readings that couldn't be fetched earlier (offline, etc.) get filled in from the closest hour
+  if (wxBusy || !state.settings.weather || !(state.wxQueue || []).length || navigator.onLine === false) return;
+  wxBusy = true;
+  try {
+    const q = (state.wxQueue || []).slice(); state.wxQueue = q.filter(x => Date.now() - x.at < 80 * 864e5);
+    for (const x of q) { if (Date.now() - x.at >= 80 * 864e5) continue; await wxFinish(x.k, x.lat, x.lon, x.at, Date.now() - x.at < 30 * 6e4 ? null : x.at); }
+  } finally { wxBusy = false; }
+}
+async function enableWeather() {
+  if (!navigator.geolocation) { toast('This browser has no location support'); return false; }
+  toast('Checking your location…');
+  try {
+    const pos = await getPosition(), w = await fetchWeather(pos.latitude, pos.longitude, null);
+    state.settings.weather = true; state.settings.wxAsked = true; save();
+    toast('Weather is on · ' + fmtTempU(w.t) + ', ' + wxInfo(w).label.toLowerCase() + ' where you are'); return true;
+  } catch (e) {
+    state.settings.weather = false; save();
+    toast(e && e.code === 1 ? 'Location is blocked. Allow it for Done in iPhone Settings, then try again' : e && e.code ? 'Couldn’t get your location' : 'Couldn’t reach the weather service'); return false;
+  }
+}
+async function wxTest() {
+  toast('Checking…');
+  try { const pos = await getPosition(), w = await fetchWeather(pos.latitude, pos.longitude, null); toast(wxInfo(w).emoji + ' ' + fmtTempU(w.t) + ' · ' + wxInfo(w).label + ' (' + (w.s === 'nws' ? 'weather.gov' : 'Open-Meteo') + ')'); }
+  catch (e) { toast(e && e.code === 1 ? 'Location is blocked for Done' : 'Couldn’t get the weather right now'); }
+}
+function wxCardHTML(w) {
+  const i = wxInfo(w), when = w.at ? new Date(w.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const fact = (l, v) => '<div><small>' + l + '</small><b>' + v + '</b></div>';
+  return '<div class="wx-card"><div class="ph-h"><b>Weather when you finished</b><span>' + (w.s === 'nws' ? 'weather.gov' : 'Open-Meteo') + '</span></div><div class="wx-main"><span class="wx-emo">' + i.emoji + '</span><div class="wx-t"><b>' + fmtTempU(w.t) + '</b><span>' + esc(i.label) + '</span></div></div>' +
+    '<div class="wx-facts">' + fact('Feels like', fmtTempU(w.f)) + fact('Wind', fmtWind(w.w)) + fact('Humidity', w.h == null ? '–' : w.h + '%') + '</div>' +
+    '<div class="wx-foot">Noted at ' + esc(when) + ' where you were' + (w.a ? ' · closest hourly reading' : '') + '</div></div>';
+}
+function renderWx(k) {
+  const el = $('#qwx'); if (!el) return;
+  const d = state.days[k], w = d && d.wx, u = wxUi[k] || {};
+  if (w) { el.innerHTML = wxCardHTML(w); return; }
+  if (!state.settings.weather) { el.innerHTML = ''; return; }
+  const note = (emo, msg, btn) => '<div class="wx-card wx-note"><span class="wx-emo sm">' + emo + '</span><span>' + msg + '</span>' + (btn || '') + '</div>';
+  if (u.s === 'loading') el.innerHTML = note('🌤️', 'Checking the weather where you are…');
+  else if (u.s === 'denied') el.innerHTML = note('📍', 'Location is blocked for Done, so the weather wasn’t noted. You can allow it in iPhone Settings.');
+  else if (u.s === 'nopos') el.innerHTML = note('📍', 'Couldn’t get your location this time.', '<button type="button" class="mini" data-act="wxAgain">Try again</button>');
+  else if (u.s === 'error' || (state.wxQueue || []).some(q => q.k === k)) el.innerHTML = note('🌐', 'Couldn’t reach the weather service. Done will fill it in when you’re back online.', '<button type="button" class="mini" data-act="wxAgain">Try now</button>');
+  else if (k === todayKey() && !dayInfo(k).complete) el.innerHTML = note('🌤️', 'The weather will be noted when you finish.');
+  else el.innerHTML = '';
+}
+
+/* ---- weather in Trends ---- */
+const wxDays = keys => keys.filter(k => state.days[k] && state.days[k].wx);
+function wxStats(keys) {   // score and mood by weather group
+  const g = {};
+  keys.forEach(k => { const w = state.days[k].wx, inf = dayInfo(k); if (!inf.any) return; const grp = wxGroup(w.c), o = g[grp] || (g[grp] = { n: 0, sc: [], mo: [] }); o.n++; o.sc.push(inf.score); const m = rated(k, 'mood'); if (m != null) o.mo.push(m); });
+  return g;
+}
+const TEMP_BANDS = [['Freezing', '≤ 32°F', c => c <= 0], ['Chilly', '32–50°F', c => c > 0 && c <= 10], ['Mild', '50–70°F', c => c > 10 && c <= 21], ['Warm', '70–85°F', c => c > 21 && c <= 29.4], ['Hot', '85°F+', c => c > 29.4]];
+function weatherCard(view, r, elapsed) {
+  const ks = wxDays(elapsed), all = wxDays(Object.keys(state.days));
+  if (!all.length && !state.settings.weather) return '';
+  if (!ks.length) return '<div class="card"><h3>Weather</h3><div class="cap" style="margin-bottom:0">' + (all.length ? 'No weather was logged this ' + view + '.' : 'Finish a check-in and Done will note the weather where you are. Your days will show up here.') + '</div></div>';
+  const ts = ks.map(k => state.days[k].wx.t), hiK = ks.reduce((b, k) => state.days[k].wx.t > state.days[b].wx.t ? k : b), loK = ks.reduce((b, k) => state.days[k].wx.t < state.days[b].wx.t ? k : b);
+  const tile = (v, l) => '<div class="hx-s"><b>' + v + '</b><span>' + l + '</span></div>', cnt = {};
+  ks.forEach(k => { const grp = wxGroup(state.days[k].wx.c); cnt[grp] = (cnt[grp] || 0) + 1; });
+  let h = '<div class="card"><h3>Weather</h3><div class="cap">Noted where you were when you finished each check-in.</div><div class="hx-stats three">' + tile(fmtTempU(mean(ts)), 'average') + tile(fmtTempU(state.days[hiK].wx.t), 'warmest · ' + fmtDate(hiK)) + tile(fmtTempU(state.days[loK].wx.t), 'coldest · ' + fmtDate(loK)) + '</div>' +
+    '<div class="chips" style="margin-top:14px">' + Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map(g => '<div class="sk"><span>' + WXG[g][1] + '</span>' + WXG[g][0] + ' <b>' + cnt[g] + '</b></div>').join('') + '</div>';
+  if (all.length >= 10) {
+    const g = wxStats(all), rows = Object.keys(g).filter(x => g[x].n >= 3).map(x => ({ id: x, n: g[x].n, sc: mean(g[x].sc), mo: g[x].mo.length >= 3 ? mean(g[x].mo) : null })).sort((a, b) => b.sc - a.sc);
+    if (rows.length >= 2) {
+      h += '<div class="hx-t">How weather moves you</div>' + rows.map(o => '<div class="hrow" style="--c:' + WXG[o.id][2] + ';--w:' + pct(o.sc) + '%"><div class="hn"><span class="em">' + WXG[o.id][1] + '</span><span>' + WXG[o.id][0] + ' <small>· ' + o.n + ' days' + (o.mo != null ? ' · mood ' + fmt1(o.mo) : '') + '</small></span></div><div class="hp">' + pct(o.sc) + '%</div><div class="tr"><i></i></div></div>').join('') +
+        '<div class="meta" style="margin-top:2px">Your best days tend to be <b style="color:var(--text)">' + WXG[rows[0].id][0].toLowerCase() + '</b> days (average score of days with each kind of weather). A pattern, not proof.</div>';
+    }
+    const bands = TEMP_BANDS.map(b => { const sel = all.filter(k => b[2](state.days[k].wx.t) && dayInfo(k).any); return { b, n: sel.length, sc: sel.length ? mean(sel.map(k => dayInfo(k).score)) : 0 }; }).filter(o => o.n >= 3);
+    if (bands.length >= 2) h += '<div class="hx-t" style="margin-top:16px">By temperature</div>' + bands.map(o => '<div class="hrow" style="--c:#ff9566;--w:' + pct(o.sc) + '%"><div class="hn"><i></i><span>' + o.b[0] + ' <small>· ' + (wxMetric() ? { 'Freezing': '≤ 0°C', 'Chilly': '0–10°C', 'Mild': '10–21°C', 'Warm': '21–29°C', 'Hot': '29°C+' }[o.b[0]] : o.b[1]) + ' · ' + o.n + ' days</small></span></div><div class="hp">' + pct(o.sc) + '%</div><div class="tr"><i></i></div></div>').join('');
+  }
+  return h + '</div>';
+}
+
+/* ============================================================
+   SECRET ACHIEVEMENTS (hidden until you earn them)
+   ============================================================ */
+const SECRET_DEFS = [
+  { id: 'decaf', emoji: '☕', title: 'Decaf Monk', desc: '7 days in a row without caffeine' },
+  { id: 'clear', emoji: '🧠', title: 'Clear-Headed', desc: '14 alcohol-free days in a row' },
+  { id: 'ritual', emoji: '🌅', title: 'Morning Ritual', desc: '14 mornings in a row of bed, teeth, shower and face' },
+  { id: 'sunday', emoji: '🤳', title: 'Sunday Best', desc: 'A selfie on 4 Sundays in a row' },
+  { id: 'weekend', emoji: '🏖️', title: 'Perfect Weekend', desc: 'A perfect Saturday and a perfect Sunday' },
+  { id: 'comeback', emoji: '🦅', title: 'Comeback Kid', desc: 'Finished a comeback check-in' },
+  { id: 'silver', emoji: '🌈', title: 'Silver Lining', desc: 'A Great mood the day after a Rough or Low one' },
+  { id: 'clicked', emoji: '✨', title: 'Everything Clicked', desc: 'A perfect day with Great mood and full energy' },
+  { id: 'diary', emoji: '📓', title: 'Dear Diary', desc: '30 notes written' },
+  { id: 'photo30', emoji: '📸', title: 'Photogenic', desc: '30 selfies' },
+  { id: 'frozen', emoji: '🧊', title: 'Frozen in Time', desc: 'Used 3 streak freezes' },
+  { id: 'fresh', emoji: '🎆', title: 'Fresh Start', desc: 'Finished a check-in on January 1' },
+  { id: 'leap', emoji: '🐸', title: 'Leap of Faith', desc: 'Finished a check-in on February 29' },
+  { id: 'storm', emoji: '⛈️', title: 'Storm Chaser', desc: 'Finished a check-in during a thunderstorm' },
+  { id: 'snow', emoji: '⛄', title: 'Snow Day', desc: 'Finished a check-in while it was snowing' },
+  { id: 'heat', emoji: '🥵', title: 'Heat Wave', desc: 'Finished a check-in when it was 95°F (35°C) or hotter' },
+  { id: 'cold', emoji: '🥶', title: 'Deep Freeze', desc: 'Finished a check-in when it was 16°F (−9°C) or colder' },
+  { id: 'social', emoji: '🫂', title: 'Social Season', desc: 'Saw a friend on 4 days in one week' },
+  { id: 'thousand', emoji: '💯', title: 'Thousand Answers', desc: '1,000 answers logged' },
+  { id: 'owl', emoji: '🦉', title: 'Midnight Oil', desc: 'Finished a check-in after midnight' }
+];
+const hasMs = id => id.startsWith('secret:') ? !!(state.secrets && state.secrets[id.slice(7)]) : !!(state.milestones && state.milestones[id]);
+function evalSecrets() {
+  const out = {}, first = firstDataKey(), today = todayKey(); if (!first) return out;
+  const keys = rangeKeys(first, today), info = {}; keys.forEach(k => { info[k] = dayInfo(k); });
+  const Q = {}; state.questions.forEach(q => { Q[q.id] = q; });
+  const win = (id, k) => { const q = Q[id], rec = state.days[k]; if (!q || !rec || !applies(q, k)) return false; const v = rec.a[id]; return (v === 1 || v === 0) && v === q.good; };
+  const set = (id, k) => { if (!out[id]) out[id] = k; };
+  const chain = (id, n, f) => { let run = 0; keys.forEach(k => { run = f(k) ? run + 1 : 0; if (run >= n) set(id, k); }); };
+  chain('decaf', 7, k => win('caffeine', k)); chain('clear', 14, k => win('drink', k)); chain('ritual', 14, k => ['bed', 'teeth_am', 'shower', 'face'].every(id => win(id, k)));
+  let notes = 0, shots = 0, answers = 0;
+  keys.forEach((k, i) => {
+    const d = state.days[k], inf = info[k], prev = i ? keys[i - 1] : null, dow = parseKey(k).getDay();
+    if (d && d.note) { notes++; if (notes >= 30) set('diary', k); }
+    if (d && d.photo) { shots++; if (shots >= 30) set('photo30', k); }
+    answers += inf.answered; if (answers >= 1000) set('thousand', k);
+    if (d && d.cb && inf.complete) set('comeback', k);
+    if (inf.perfect && d && d.mood === 5 && d.energy === 5) set('clicked', k);
+    if (dow === 0 && inf.perfect && prev && info[prev].perfect) set('weekend', k);
+    if (d && d.mood >= 5 && prev && state.days[prev] && state.days[prev].mood && state.days[prev].mood <= 2) set('silver', k);
+    if (inf.complete && d) {
+      const md = k.slice(5); if (md === '01-01') set('fresh', k); if (md === '02-29') set('leap', k);
+      if (d.done) { const dn = new Date(d.done); if (keyOf(dn) > k && dn.getHours() < 5) set('owl', k); }
+      const w = d.wx; if (w) { const g = wxGroup(w.c); if (g === 'storm') set('storm', k); if (g === 'snow') set('snow', k); if (w.t >= 35) set('heat', k); if (w.t <= -9) set('cold', k); }
+    }
+    if (dow === 0 && d && d.photo) { let ok = true; for (let m = 1; m <= 3; m++) { const kk = addDays(k, -7 * m); if (!(state.days[kk] && state.days[kk].photo)) ok = false; } if (ok) set('sunday', k); }
+  });
+  const fr = keys.map(k => win('seefriend', k) ? 1 : 0); let sum = 0;
+  fr.forEach((v, i) => { sum += v; if (i >= 7) sum -= fr[i - 7]; if (sum >= 4) set('social', keys[i]); });
+  const fz = scanStreak().frozenList; if (fz.length >= 3) set('frozen', fz[2]);
+  return out;
+}
+function secretBadge(def, locked) {
+  const id = 'bd' + (++badgeN);
+  return '<svg viewBox="0 0 100 100" class="badge-svg" aria-hidden="true"><defs><linearGradient id="' + id + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#ff6fb1"/></linearGradient></defs>' +
+    '<circle cx="50" cy="50" r="47" ' + (locked ? 'style="fill:var(--surface2)"' : 'fill="url(#' + id + ')"') + '/>' +
+    '<circle cx="50" cy="50" r="40.5" fill="none" stroke="' + (locked ? 'var(--line)' : 'rgba(255,255,255,.55)') + '" stroke-width="2" stroke-dasharray="1.5 4.5" stroke-linecap="round"/>' +
+    (locked ? '<text x="50" y="65" text-anchor="middle" font-size="40" font-weight="800" style="fill:var(--muted)">?</text>' : '<path d="M14 40a38 38 0 0172-8" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-linecap="round"/><text x="50" y="64" text-anchor="middle" font-size="38">' + def.emoji + '</text>') + '</svg>';
+}
+function secretSection() {
+  const got = state.secrets || {}, found = SECRET_DEFS.filter(s => got[s.id]), left = SECRET_DEFS.length - found.length;
+  return '<div class="tg-h">Secret achievements · ' + found.length + ' of ' + SECRET_DEFS.length + ' found</div><div class="trophies">' +
+    found.map(s => '<button type="button" class="trophy" data-act="badge" data-id="secret:' + s.id + '">' + secretBadge(s, false) + '<span>' + esc(s.title) + '</span></button>').join('') +
+    Array.from({ length: Math.min(left, found.length ? 4 : 8) }, () => '<button type="button" class="trophy locked" data-act="secretHint">' + secretBadge({}, true) + '<span>???</span></button>').join('') +
+    '</div>' + (left ? '<div class="meta" style="margin-top:10px">' + left + ' more hidden. They unlock from the way you actually live: your habits, moods, selfies, even the weather. No hints.</div>' : '<div class="meta" style="margin-top:10px">You found every secret. Respect.</div>');
+}
+
+/* ============================================================
+   YEAR IN SELFIES
+   ============================================================ */
+const sf = { open: false, year: null, mode: 'grid', list: [], i: 0, playing: false, speed: 2, timer: 0 };
+Photos.th = new Map();
+Photos.thumb = async function (k) {
+  if (this.th.has(k)) return this.th.get(k);
+  const u = await this.get(k); if (!u) return null;
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => { const s = 240, w = im.naturalWidth, h = im.naturalHeight, m = Math.min(w, h), cv = document.createElement('canvas'); cv.width = cv.height = s; cv.getContext('2d').drawImage(im, (w - m) / 2, (h - m) / 2, m, m, 0, 0, s, s); const t = cv.toDataURL('image/jpeg', 0.72); this.th.set(k, t); res(t); };
+    im.onerror = () => res(null); im.src = u;
+  });
+};
+const selfieKeys = y => Object.keys(state.days).filter(k => state.days[k].photo && (!y || k.startsWith(String(y)))).sort();
+const selfieYears = () => Array.from(new Set(selfieKeys().map(k => k.slice(0, 4)))).sort().reverse();
+async function hydrateThumbs(root) {
+  const imgs = $$('[data-th]', root || document);
+  for (let i = 0; i < imgs.length; i++) { const im = imgs[i], u = await Photos.thumb(im.dataset.th); if (u && im.isConnected) im.src = u; if (i % 8 === 7) await new Promise(r => setTimeout(r, 0)); }
+}
+function selfieCard() {
+  const total = selfieKeys().length;
+  if (!total) return '<div class="card"><h3>Year in selfies</h3><div class="cap" style="margin-bottom:0">Take a selfie at the end of a check-in and it collects here: a grid, a flipbook you can play like a time-lapse, and a collage you can save.</div></div>';
+  const yrs = selfieYears(), yr = String(parseKey(tr.anchor).getFullYear()), use = yrs.includes(yr) ? yr : yrs[0], ks = selfieKeys(use);
+  setTimeout(() => hydrateThumbs($('#trendsScroll')), 0);
+  return '<div class="card"><div class="card-hd"><h3>Year in selfies · ' + use + '</h3><span class="dim">' + ks.length + ' selfie' + (ks.length === 1 ? '' : 's') + '</span></div><div class="cap">Your face through the year, one day at a time.</div>' +
+    '<div class="sf-strips">' + ks.slice(-6).map(k => '<button type="button" class="sf-strip" data-act="sfOpen" data-year="' + use + '" data-day="' + k + '"><img data-th="' + k + '" alt=""></button>').join('') + '</div>' +
+    '<div class="btns two"><button type="button" class="btn primary" data-act="sfOpen" data-year="' + use + '">Open</button><button type="button" class="btn" data-act="sfCollage" data-year="' + use + '">Save collage</button></div></div>';
+}
+function openSelfies(year, day) {
+  const yrs = selfieYears(); if (!yrs.length) { toast('No selfies yet'); return; }
+  sf.year = yrs.includes(String(year)) ? String(year) : yrs[0]; sf.mode = 'grid'; sf.playing = false; sf.open = true;
+  $('#selfies').classList.add('open'); renderSelfies();
+  if (day) { sf.i = Math.max(0, sf.list.indexOf(day)); sfMode('flip'); }
+  Sound.play('tick');
+}
+function closeSelfies() { sfStop(); sf.open = false; $('#selfies').classList.remove('open'); }
+function sfMode(m) { sfStop(); sf.mode = m; renderSelfies(); if (m === 'flip') sfShow(sf.i); }
+function renderSelfies() {
+  const el = $('#selfies'), yrs = selfieYears(), ks = selfieKeys(sf.year), yi = yrs.indexOf(sf.year); sf.list = ks;
+  if (!ks.length) { if (yrs.length) { sf.year = yrs[0]; return renderSelfies(); } closeSelfies(); return; }
+  sf.i = clamp(sf.i, 0, ks.length - 1);
+  let body = '';
+  if (sf.mode === 'grid') {
+    let cur = -1;
+    ks.forEach(k => { const m = parseKey(k).getMonth(); if (m !== cur) { if (cur >= 0) body += '</div>'; cur = m; body += '<div class="sf-mh">' + MONTHS[m] + '</div><div class="sf-grid">'; } body += '<button type="button" class="sf-th" data-act="sfGo" data-day="' + k + '"><img data-th="' + k + '" alt=""><span>' + parseKey(k).getDate() + '</span></button>'; });
+    body += '</div>';
+  } else {
+    body = '<div class="sf-stage"><img id="sfImg" alt="Selfie"><div class="sf-cap"><b id="sfDate"></b><span id="sfMeta"></span></div></div>' +
+      '<div class="sf-ctrl"><button type="button" class="nav-btn" data-act="sfPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button type="button" class="sf-play" id="sfPlayBtn" data-act="sfPlay" aria-label="Play"></button><button type="button" class="nav-btn" data-act="sfNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>' +
+      '<input type="range" id="sfScrub" min="0" max="' + (ks.length - 1) + '" value="' + sf.i + '" aria-label="Scrub through selfies"><div class="chips sf-speed">' + [1, 2, 4].map(s => '<button type="button" class="sk' + (sf.speed === s ? ' on' : '') + '" data-act="sfSpeed" data-v="' + s + '">' + s + '×</button>').join('') + '</div>' +
+      '<div class="btns two"><button type="button" class="btn" data-act="sfSavePhoto">Save this photo</button><button type="button" class="btn" data-act="sfOpenDay">Open this day</button></div>';
+  }
+  el.innerHTML = '<div class="sf-top"><button type="button" class="fd-cancel" data-act="sfClose">Done</button><div class="sf-title"><b>Year in selfies</b><small>' + ks.length + ' selfie' + (ks.length === 1 ? '' : 's') + '</small></div><span style="width:50px"></span></div>' +
+    '<div class="sf-year"><button type="button" class="nav-btn" data-act="sfYear" data-d="1" aria-label="Earlier year"' + (yi >= yrs.length - 1 ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>' + sf.year + '</b><button type="button" class="nav-btn" data-act="sfYear" data-d="-1" aria-label="Later year"' + (yi <= 0 ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>' +
+    '<div class="seg sf-seg" style="--n:2;--i:' + (sf.mode === 'grid' ? 0 : 1) + '"><button type="button" class="' + (sf.mode === 'grid' ? 'on' : '') + '" data-act="sfMode" data-v="grid">Grid</button><button type="button" class="' + (sf.mode === 'flip' ? 'on' : '') + '" data-act="sfMode" data-v="flip">Flipbook</button><i class="seg-ind"></i></div>' +
+    '<div class="sf-body">' + body + '</div><div class="sf-bottom"><button type="button" class="btn primary" data-act="sfCollage" data-year="' + sf.year + '">Save collage of ' + sf.year + '</button></div>';
+  if (sf.mode === 'grid') hydrateThumbs(el); else sfPlayIcon();
+}
+function sfPlayIcon() { const b = $('#sfPlayBtn'); if (b) b.innerHTML = sf.playing ? '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>'; }
+async function sfShow(i) {
+  if (!sf.open || sf.mode !== 'flip') return;
+  sf.i = clamp(i, 0, sf.list.length - 1); const k = sf.list[sf.i], u = await Photos.get(k), img = $('#sfImg'); if (!img || k !== sf.list[sf.i]) return;
+  if (u) img.src = u;
+  const d = parseKey(k), rec = state.days[k] || {}, w = rec.wx;
+  $('#sfDate').textContent = WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true);
+  $('#sfMeta').innerHTML = (rec.mood ? faceIcon(rec.mood) : '') + (w ? '<span class="pill">' + wxInfo(w).emoji + ' ' + fmtTemp(w.t) + '</span>' : '');
+  const sc = $('#sfScrub'); if (sc) sc.value = sf.i;
+  if (sf.i + 1 < sf.list.length) Photos.get(sf.list[sf.i + 1]);   // warm the next frame
+}
+function sfStop() { sf.playing = false; clearTimeout(sf.timer); sfPlayIcon(); }
+function sfPlay() {
+  if (sf.playing) { sfStop(); return; }
+  if (sf.i >= sf.list.length - 1) sf.i = 0;
+  sf.playing = true; sfPlayIcon();
+  const step = async () => {
+    if (!sf.playing || !sf.open) return; await sfShow(sf.i);
+    if (sf.i >= sf.list.length - 1) { sfStop(); return; }
+    sf.i++; sf.timer = setTimeout(step, 1000 / (2 * sf.speed));
+  };
+  step();
+}
+async function selfieCollage(year) {
+  const ks = selfieKeys(year); if (!ks.length) { toast('No selfies in ' + year); return; }
+  toast('Building your collage…');
+  const th = themeColors(), W = 1080, P = 40, HD = 330, n = ks.length, gap = 10, cols = clamp(Math.round(Math.sqrt(n * 0.9)), 3, 12), rows = Math.ceil(n / cols), inner = W - 2 * P - 60, cell = Math.floor((inner - (cols - 1) * gap) / cols);
+  const panelH = rows * (cell + gap) - gap + 60, panelY = HD + 44, H = panelY + panelH + 190;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = th.bg; g.fillRect(0, 0, W, H);
+  const grd = g.createLinearGradient(0, 0, W, HD * 1.4); grd.addColorStop(0, th.h1); grd.addColorStop(1, th.h2);
+  g.fillStyle = grd; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0); g.lineTo(W, HD - 64); g.arcTo(W, HD, W - 64, HD, 64); g.lineTo(64, HD); g.arcTo(0, HD, 0, HD - 64, 64); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.18)'; xpRound(g, 56, 66, 64, 64, 18); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 8; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(72, 99); g.lineTo(84, 111); g.lineTo(104, 87); g.stroke();
+  xpText(g, 'Done', 138, 114, 46, 800, '#fff', 'left');
+  xpText(g, 'YEAR IN SELFIES', W - 56, 107, 25, 800, 'rgba(255,255,255,.85)', 'right');
+  xpText(g, String(year), 56, 238, 112, 900, '#fff', 'left');
+  xpText(g, n + ' selfie' + (n === 1 ? '' : 's') + '  ·  ' + (ks.length ? fmtDate(ks[0]) + ' – ' + fmtDate(ks[ks.length - 1]) : ''), 56, 292, 33, 700, 'rgba(255,255,255,.86)', 'left');
+  g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 36; g.shadowOffsetY = 12; g.fillStyle = th.surface; xpRound(g, P, panelY, W - 2 * P, panelH, 48); g.fill(); g.restore();
+  for (let i = 0; i < n; i++) {
+    const k = ks[i], u = await Photos.get(k); if (!u) continue;
+    const im = await new Promise(r => { const x = new Image(); x.onload = () => r(x); x.onerror = () => r(null); x.src = u; }); if (!im) continue;
+    const x = P + 30 + (i % cols) * (cell + gap), y = panelY + 30 + Math.floor(i / cols) * (cell + gap), m = Math.min(im.naturalWidth, im.naturalHeight);
+    g.save(); xpRound(g, x, y, cell, cell, Math.max(6, cell * .12)); g.clip(); g.drawImage(im, (im.naturalWidth - m) / 2, (im.naturalHeight - m) / 2, m, m, x, y, cell, cell);
+    if (cell >= 150) { const lbl = fmtDate(k); setFont(g, 26, 800); const lw = g.measureText(lbl).width + 26; g.fillStyle = 'rgba(0,0,0,.45)'; xpRound(g, x + 10, y + cell - 46, lw, 36, 18); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(lbl, x + 23, y + cell - 20); }
+    g.restore();
+  }
+  xpText(g, 'Made with Done', P + 6, H - 70, 28, 800, th.text, 'left'); xpText(g, fmtDate(todayKey(), true), W - P - 6, H - 70, 26, 700, th.muted, 'right');
+  cv.toBlob(blob => { if (!blob) { toast('Couldn’t make the collage'); return; } showPhotoSheet(blob, 'Done-selfies-' + year + '.png', 'Your ' + year + ' in selfies', 'Tap <b>Save to Photos</b>, then choose <b>Save Image</b> in the menu that appears.', false); }, 'image/png');
+}
+
+/* ---- demo weather (only used by ?demo) ---- */
+function demoWx(k, rnd) {
+  const d = parseKey(k), doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5), t = 14 + 15 * Math.cos((doy - 200) / 365 * 2 * Math.PI) + (rnd() - .5) * 9, x = rnd();
+  const c = x < .3 ? 0 : x < .42 ? 1 : x < .55 ? 2 : x < .7 ? 3 : x < .74 ? 45 : x < .86 ? (t < 1 ? 73 : 63) : x < .93 ? 61 : x < .97 ? (t < 1 ? 75 : 81) : 95;
+  return { t: r1(t), f: r1(t - 2 + rnd() * 3), c, d: 1, h: Math.round(40 + rnd() * 50), w: r1(4 + rnd() * 24), p: c >= 51 ? r1(rnd() * 4) : 0, at: d.getTime() + 19 * 36e5, loc: [38.627, -90.199], a: 0, s: 'om' };
+}
+
+/* ============================================================
    EVENTS
    ============================================================ */
 const actions = {
@@ -3306,6 +3820,25 @@ const actions = {
   today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
   answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
   rate: el => setRating(el.dataset.kind, Number(el.dataset.v)),
+  frzInfo: () => frzSheet(),
+  cbStart: () => cbStart(), cbEnd: () => cbEnd(),
+  cbSkip: () => { state.settings.cbDismiss = todayKey(); save(); Sound.play('tick'); renderStatus(); },
+  wxOn: async () => { await enableWeather(); renderStatus(); if (tab === 'settings') renderSettings(); },
+  wxLater: () => { state.settings.wxAsked = true; save(); Sound.play('tick'); renderStatus(); },
+  wxAgain: () => { const k = viewKey; if (!wxWindowOk(k)) { toast('That day has passed, so the weather can’t be noted now'); return; } if ((state.wxQueue || []).some(q => q.k === k)) wxRetry(); else captureWeather(k); },
+  wxTest: () => wxTest(),
+  units: el => { state.settings.units = el.dataset.v; save(); $$('#unitSeg button').forEach(b => b.classList.toggle('on', b === el)); $('#unitSeg').style.setProperty('--i', el.dataset.v === 'C' ? 1 : 0); if (tab === 'checkin') renderWx(viewKey); Sound.play('tick'); },
+  secretHint: () => { Sound.play('tick'); toast('A secret. It reveals itself when you earn it'); },
+  sfOpen: el => openSelfies(el.dataset.year, el.dataset.day),
+  sfClose: () => closeSelfies(),
+  sfMode: el => sfMode(el.dataset.v),
+  sfYear: el => { const yrs = selfieYears(), i = yrs.indexOf(sf.year) + Number(el.dataset.d); if (yrs[i]) { sfStop(); sf.year = yrs[i]; sf.i = 0; renderSelfies(); if (sf.mode === 'flip') sfShow(0); } },
+  sfGo: el => { sf.i = Math.max(0, sf.list.indexOf(el.dataset.day)); sfMode('flip'); },
+  sfPrev: () => { sfStop(); sfShow(sf.i - 1); }, sfNext: () => { sfStop(); sfShow(sf.i + 1); }, sfPlay: () => sfPlay(),
+  sfSpeed: el => { sf.speed = Number(el.dataset.v); $$('.sf-speed .sk').forEach(b => b.classList.toggle('on', b === el)); },
+  sfSavePhoto: async () => { const k = sf.list[sf.i], u = k && await Photos.get(k); if (u) { const d = parseKey(k); showPhotoSheet(dataUrlToBlob(u), 'Done-selfie-' + k + '.jpg', 'Selfie · ' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true), 'Tap <b>Save to Photos</b> to keep a copy in your library.', true); } },
+  sfOpenDay: () => { const k = sf.list[sf.i]; closeSelfies(); if (k) openDay(k); },
+  sfCollage: el => selfieCollage(el.dataset.year),
   phCam: () => { ph.target = viewKey; $('#phCamIn').click(); },
   phPick: () => { ph.target = viewKey; $('#phPickIn').click(); },
   phView: () => phView(viewKey),
@@ -3347,7 +3880,7 @@ const actions = {
   rcClose: () => closeRecap(),
   rcReplay: () => showSlide(0),
   celNext: () => { if (cel.i < cel.q.length - 1) { cel.i++; renderCel(); } else closeCel(); },
-  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (state.milestones && state.milestones[id]) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } },
+  badge: el => { const id = el.dataset.id, def = msDef(id); if (!def) return; if (hasMs(id)) showCelebration([id], false); else { Sound.play('tick'); toast(def.title + ': ' + def.desc); } },
   backupNow: () => exportBackup(),
   backupX: () => { state.settings.backupSnooze = Date.now() + 7 * 864e5; save(); Sound.play('tick'); renderBackupBanner(); toast('Okay, I’ll remind you in a week'); },
   memOpen: () => memoryOpen(),
@@ -3368,6 +3901,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   if (e.target.id === 'sndSw') { state.settings.sound = e.target.checked; save(); if (e.target.checked) Sound.play('yes'); }
   if (e.target.id === 'bkSw') { state.settings.backupNudge = e.target.checked; if (e.target.checked) state.settings.backupSnooze = 0; save(); Sound.play(e.target.checked ? 'yes' : 'clear'); toast(e.target.checked ? 'Backup reminders are on' : 'Backup reminders are off'); renderBackupBanner(); }
+  if (e.target.id === 'frzSw') { state.settings.freezes = e.target.checked; save(); Sound.play(e.target.checked ? 'yes' : 'clear'); toast(e.target.checked ? 'Streak freezes are on' : 'Streak freezes are off'); renderStatus(); }
+  if (e.target.id === 'wxSw') { if (e.target.checked) enableWeather().then(() => { if (tab === 'settings') renderSettings(); renderStatus(); }); else { state.settings.weather = false; save(); Sound.play('clear'); toast('Weather logging is off'); renderWx(viewKey); } }
   if (e.target.id === 'memSw') { state.settings.memories = e.target.checked; save(); Sound.play(e.target.checked ? 'yes' : 'clear'); toast(e.target.checked ? 'Memories are on' : 'Memories are off'); renderMemory(); }
   if (e.target.id === 'datePick') {
     const v = e.target.value, t = todayKey(); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
@@ -3377,6 +3912,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'noteTx') { clearTimeout(noteT); const k = e.target.dataset.day, v = e.target.value; noteT = setTimeout(() => saveNote(k, v), 400); }
   if (e.target.id === 'volSl') { state.settings.volume = e.target.value / 100; save(); }
+  if (e.target.id === 'sfScrub') { sfStop(); sfShow(Number(e.target.value)); }
   if (e.target.id === 'fdIn') { fs.q = e.target.value; fs.limit = 40; renderFindResults(); }
 });
 document.addEventListener('keydown', e => { if (e.target.id === 'fdIn' && e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });   // Enter tucks the keyboard away so you can see every result
@@ -3424,6 +3960,7 @@ function loadDemo() {
       dd.mood = clamp(Math.round(1.6 + sc * 2.4 + boost + (rnd() - .5) * 1.6), 1, 5);
       if (rnd() < 0.85) dd.energy = clamp(Math.round(1.4 + sc * 1.8 + (a.sleep === 1 ? .9 : 0) + (a.workout === 1 ? .4 : 0) + (wk ? .2 : 0) + (rnd() - .5) * 1.5), 1, 5);
     }
+    dd.wx = demoWx(k, rnd);
     state.days[k] = dd;
   }
   const a = {}; state.questions.slice(0, 11).forEach(q => a[q.id] = rnd() < .75 ? q.good : 1 - q.good); state.days[t] = { a, done: null };
@@ -3438,15 +3975,17 @@ if (/[?&]theme=/.test(location.search)) state.settings.theme = (location.search.
 try { localStorage.removeItem('done.lock.v1'); } catch (e) {}   // the app lock was removed; clear any leftover PIN data
 const newQs = migrateSeed(state); save();
 if (!state.milestones) { state.milestones = evalMilestones(); save(); }
+if (!state.secrets) { state.secrets = evalSecrets(); save(); }   // secrets you'd already earned are filled in quietly
 applyTheme(state.settings.theme, false);
 applyOrientation();
 $('#page-checkin').classList.add('active');
 setTabIndicator();
 renderCheckin('enter');
+setTimeout(wxRetry, 1500);
 if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new questions') + ' added to today'), 700);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { Photos, go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
+window.__done = { wxWindowOk, scanStreak, evalSecrets, comebackOffer, easiestHabits, captureWeather, wxRetry, fetchWeather, wxInfo, selfieKeys, openSelfies, selfieCollage, Photos, go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
   backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys, endStreak, habitPairs, runsAround, biggestSwings } };
 })();
