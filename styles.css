@@ -161,6 +161,7 @@ svg{display:block}
 .logged b{display:block;font-size:17px;font-weight:800}
 .logged span{font-size:13px;font-weight:600;opacity:.8}
 .hint{text-align:center;color:var(--muted);font-size:12.5px;font-weight:600;padding:6px 10px;line-height:1.4}
+.hint.last{color:var(--text);background:var(--surface);border-radius:16px;padding:12px 14px;box-shadow:var(--shadow)}
 .empty{text-align:center;color:var(--muted);padding:40px 24px;font-weight:600;line-height:1.5}
 .empty b{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
 
@@ -687,10 +688,12 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 /* ============================================================
    v2.0 — mood & energy, speed tools, backup nudge, memories, search
    ============================================================ */
-.mood-card{background:var(--surface);border-radius:20px;padding:14px 14px 12px;margin-top:12px;box-shadow:var(--shadow)}
+.mood-card{background:var(--surface);border-radius:20px;padding:14px 14px 12px;margin-top:12px;box-shadow:var(--shadow);scroll-margin-top:12px}
 .mc-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px}
 .mc-h b{font-size:15px;font-weight:800}
 .mc-h span{font-size:12px;font-weight:700;color:var(--muted)}
+.mc-h span.req{color:var(--accent);font-weight:800}
+.mood-card.need{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
 .rate-row{padding:8px 0 6px;border-top:1px solid var(--line)}
 .rate-row:first-of-type{border-top:0}
 .rate-l{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:800;color:var(--muted);margin-bottom:8px}

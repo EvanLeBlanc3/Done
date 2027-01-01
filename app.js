@@ -54,6 +54,10 @@ const SEED = [
   ['dream',    'Did you dream last night?', 1],
   ['bed',      'Did you make your bed?', 1],
   ['teeth_am', 'Did you brush your teeth this morning?', 1],
+  ['shower',   'Did you take a shower?', 1],
+  ['face',     'Did you wash your face?', 1],
+  ['shave',    'Did you shave?', 1],
+  ['cologne',  'Did you put on cologne?', 1],
   ['vitamins', 'Did you take your vitamins?', 1],
   ['creatine', 'Did you take creatine?', 1],
   ['breakfast','Did you eat breakfast?', 1],
@@ -101,12 +105,13 @@ const SEED = [
 ];
 // the original 26 ids, in their v1.0 order (their colors are fixed by this order)
 const ORIG = ['sleep','bed','teeth_am','vitamins','creatine','breakfast','walk','lunch','veg','protein','outside','skill','read','photo','write','joy','dinner','junk','processed','water','mom','dad','sibs','journal','teeth_pm','bed10'];
-const SEED_VERSION = 5;
+const SEED_VERSION = 6;
 const V2_IDS = ['workout','abs','newthing','artist','compliment','kind','drink','smoke','buy','doom','game','friend','screens'];
 const V3_IDS = ['laugh','seefriend','cry'];
 const V4_IDS = ['dream','orderout'];
+const V6_IDS = ['shower','face','shave','cologne'];
 // only used to read older backups that predate seedSeen; any starter question added in the future counts as new (99)
-const rowVersion = id => ORIG.includes(id) ? 1 : V2_IDS.includes(id) ? 2 : V3_IDS.includes(id) ? 3 : V4_IDS.includes(id) ? 4 : 99;
+const rowVersion = id => ORIG.includes(id) ? 1 : V2_IDS.includes(id) ? 2 : V3_IDS.includes(id) ? 3 : V4_IDS.includes(id) ? 4 : V6_IDS.includes(id) ? 6 : 99;
 function hueOf(hex) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
   if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360;
@@ -149,7 +154,9 @@ function migrateSeed(st) {
 /* ---------- state & storage ---------- */
 const STORE = 'done.app.v1';
 let persist = true;
-const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null, backupNudge: true, backupSnooze: 0, memories: true, memHidden: '' } });
+/* moodFrom: from this date on, rating mood AND energy is required to finish a day's check-in.
+   New installs start at 2000-01-01 (always required). Older installs get "today", so past days keep their streaks. */
+const freshState = () => ({ v: 1, questions: seedQuestions(), days: {}, milestones: {}, recapSeen: {}, seedV: SEED_VERSION, seedSeen: SEED.map(r => r[0]), settings: { theme: 'midnight', sound: true, volume: 0.6, weekStart: 0, lastBackup: null, backupNudge: true, backupSnooze: 0, memories: true, memHidden: '', moodFrom: '2000-01-01' } });
 
 /* answers: 1 = Yes, 0 = No, 2 = Skip ("doesn't apply today").  A day can also carry mood / energy (1–5) and a note. */
 function normalize(s) {
@@ -179,6 +186,9 @@ function normalize(s) {
   const t = out.settings; if (!THEMES.some(x => x.id === t.theme)) t.theme = 'midnight';
   t.volume = clamp(Number(t.volume) || 0.6, 0, 1); t.weekStart = t.weekStart === 1 ? 1 : 0; t.sound = t.sound !== false;
   t.backupNudge = t.backupNudge !== false; t.memories = t.memories !== false; t.backupSnooze = Number(t.backupSnooze) || 0; t.memHidden = typeof t.memHidden === 'string' ? t.memHidden : '';
+  // data from before this rule existed: the rating requirement starts today, so old days keep their streaks
+  const hadFrom = !!(s && s.settings && /^\d{4}-\d{2}-\d{2}$/.test(s.settings.moodFrom || ''));
+  if (!hadFrom) t.moodFrom = Object.keys(out.days).length ? todayKey() : '2000-01-01';
   return out;
 }
 function load() {
@@ -199,13 +209,17 @@ const applies = (q, k) => q.addedOn <= k && !q.off.some(r => k >= r.from && (!r.
 const dayQs = k => state.questions.filter(q => applies(q, k));
 const isAns = v => v === 1 || v === 0 || v === 2;
 /* A skipped question counts as answered (so the day can still be completed and streaks keep going),
-   but it's neither a win nor a miss: it's left out of the score, win rates and habit streaks. */
+   but it's neither a win nor a miss: it's left out of the score, win rates and habit streaks.
+   From settings.moodFrom on, a day is only complete once every question is answered AND mood + energy are rated. */
 function dayInfo(k) {
   const qs = dayQs(k), d = state.days[k], a = d ? d.a : {};
   let answered = 0, wins = 0, skips = 0;
   qs.forEach(q => { const v = a[q.id]; if (v === 2) { answered++; skips++; } else if (v === 1 || v === 0) { answered++; if (v === q.good) wins++; } });
-  const total = qs.length, scorable = total - skips, complete = total > 0 && answered === total;
-  return { qs, a, total, answered, wins, skips, scorable, any: answered > skips, complete, perfect: complete && scorable > 0 && wins === scorable, score: scorable > 0 ? wins / scorable : 0, done: d && d.done };
+  const total = qs.length, scorable = total - skips;
+  const need = total > 0 && k >= state.settings.moodFrom ? 2 : 0;
+  const ratedN = need ? ((d && d.mood >= 1 ? 1 : 0) + (d && d.energy >= 1 ? 1 : 0)) : 0;
+  const complete = total > 0 && answered === total && ratedN === need;
+  return { qs, a, total, answered, wins, skips, scorable, need, ratedN, prog: answered + ratedN, progTotal: total + need, any: answered > skips, complete, perfect: complete && scorable > 0 && wins === scorable, score: scorable > 0 ? wins / scorable : 0, done: d && d.done };
 }
 function ensureDay(k) { return state.days[k] || (state.days[k] = { a: {}, done: null }); }
 function firstDataKey() { const ks = Object.keys(state.days).filter(k => Object.keys(state.days[k].a).length); return ks.sort()[0] || null; }
@@ -379,8 +393,8 @@ function wonText(info) {
 }
 function updateProgress(info, animate) {
   const ring = $('#ring'), C = 125.66;
-  $('#ringTxt').innerHTML = info.complete ? '<svg viewBox="0 0 24 24" aria-label="Complete"><path d="M6 12.5l4 4 8-9"/></svg>' : (info.total ? info.answered + '/' + info.total : '–');
-  $('#ringArc').style.strokeDashoffset = C * (1 - (info.total ? info.answered / info.total : 0));
+  $('#ringTxt').innerHTML = info.complete ? '<svg viewBox="0 0 24 24" aria-label="Complete"><path d="M6 12.5l4 4 8-9"/></svg>' : (info.total ? info.prog + '/' + info.progTotal : '–');
+  $('#ringArc').style.strokeDashoffset = C * (1 - (info.progTotal ? info.prog / info.progTotal : 0));
   ring.classList.toggle('full', info.complete);
   const foot = $('#qfoot');
   if (info.complete) {
@@ -390,6 +404,8 @@ function updateProgress(info, animate) {
       foot.innerHTML = '<div class="logged"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3.2 3.2L16.5 9"/></svg><div><b>Check-in logged</b><span>' +
         wonText(info) + (when ? ' · ' + when : '') + '</span></div></div>';
     } else foot.querySelector('span').textContent = wonText(info) + (when ? ' · ' + when : '');
+  } else if (info.total && info.answered === info.total && info.ratedN < info.need) {
+    foot.innerHTML = '<div class="hint last">One last step: tell me how ' + (viewKey === todayKey() ? 'today' : 'that day') + ' felt.<br>' + (info.ratedN ? 'Rate ' + (rated(viewKey, 'mood') == null ? 'your mood' : 'your energy') + ' to finish the check-in.' : 'Rate your mood and energy to finish the check-in.') + '</div>';
   } else foot.innerHTML = info.total ? '<div class="hint">Tap an answer again to clear it.<br>“Skip” means it doesn’t apply today.</div>' : '';
   renderTools(info);
 }
@@ -401,6 +417,13 @@ function burst() {
     s.style.setProperty('--bx', Math.cos(a) * r + 'px'); s.style.setProperty('--by', Math.sin(a) * r + 'px');
     ring.appendChild(s); setTimeout(() => s.remove(), 1000);
   }
+}
+// when all the questions are answered but mood/energy still need a rating, nudge the user down to the rating card
+function nudgeRating(info) {
+  if (!(info.total && info.answered === info.total && info.ratedN < info.need)) return false;
+  toast('Last step: how did ' + (viewKey === todayKey() ? 'today' : 'that day') + ' feel?');
+  setTimeout(() => { const c = $('#qmood .mood-card'); if (c) scrollInto(c, 'center'); }, 420);
+  return true;
 }
 function setAnswer(row, val) {
   const q = state.questions.find(x => x.id === row.dataset.id); if (!q) return;
@@ -420,9 +443,9 @@ function setAnswer(row, val) {
     b.setAttribute('aria-pressed', sel);
     if (sel) { void b.offsetWidth; b.classList.add('pop'); }
   });
-  updateProgress(after, true);
+  updateProgress(after, true); renderMood(viewKey);
   if (cleared) Sound.play('clear'); else if (after.complete && !before.complete) { Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250); }
-  else Sound.play(val === 1 ? 'yes' : val === 0 ? 'no' : 'skip');
+  else { Sound.play(val === 1 ? 'yes' : val === 0 ? 'no' : 'skip'); if (!before.complete && after.answered === after.total && before.answered < before.total) nudgeRating(after); }
 }
 function changeDay(delta) {
   const today = todayKey(), nk = addDays(viewKey, delta);
@@ -812,10 +835,10 @@ function renderSettings() {
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
     '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.2</div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.3</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.2', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.3', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
@@ -1252,7 +1275,7 @@ const CATS = [
   { id: 'mind',    name: 'Mind & Growth',  emoji: '🧠', color: '#b57bff', ids: ['skill', 'read', 'write', 'journal', 'newthing', 'artist', 'record', 'photo'] },
   { id: 'people',  name: 'Connection',     emoji: '🫶', color: '#ff6fa8', ids: ['mom', 'dad', 'sibs', 'friend', 'seefriend', 'compliment', 'kind'] },
   { id: 'joy',     name: 'Joy & Feelings', emoji: '😄', color: '#ffc93c', ids: ['joy', 'laugh', 'cry'] },
-  { id: 'routine', name: 'Routines',       emoji: '🛏️', color: '#4fc3f7', ids: ['bed', 'teeth_am', 'teeth_pm'] },
+  { id: 'routine', name: 'Routines',       emoji: '🛏️', color: '#4fc3f7', ids: ['bed', 'teeth_am', 'teeth_pm', 'shower', 'face', 'shave', 'cologne'] },
   { id: 'will',    name: 'Willpower',      emoji: '🛡️', color: '#26c6a0', ids: ['drink', 'smoke', 'buy', 'doom', 'social', 'game'] }
 ];
 const catOf = q => CATS.find(c => c.ids.includes(q.id)) || OTHER_CAT;
@@ -1574,6 +1597,7 @@ function tallyItems(w) {
   add(g('mom') + g('dad') + g('sibs'), 'calls to family'); add(g('laugh'), 'days you laughed'); add(g('workout'), 'workouts'); add(g('walk'), 'walks taken');
   add(g('kind') + g('compliment'), 'kind acts & compliments'); add(g('seefriend'), 'friend hangouts'); add(g('newthing'), 'new things tried'); add(g('artist'), 'new artists found');
   add(g('photo'), 'photos taken'); add(g('journal'), 'journal entries'); add(g('skill'), 'skill sessions'); add(g('outside'), 'days outside 30+ min');
+  add(g('shower'), 'showers taken');
   return out.sort((a, b) => b.n - a.n).slice(0, 6);
 }
 
@@ -1935,7 +1959,7 @@ function extendRecap(R) {
   const wn = k.filter(x => hasNote(x)).map(x => ({ k: x, w: noteWords(state.days[x].note) }));
   R.writing = wn.length >= 3 ? { notes: wn.length, words: wn.reduce((s, o) => s + o.w, 0), longest: wn.reduce((b, o) => !b || o.w > b.w ? o : b, null) } : null;
 
-  // ---- fun, v2.2: a typical day, hot hand, swings, duos, ghosts, tallies, report card, weather ...
+  // ---- fun: a typical day, hot hand, swings, duos, ghosts, tallies, report card, weather ...
   const full = R.data.filter(x => { const i = R.infos[x]; return i.total && i.answered >= Math.ceil(i.total * .8); });
   R.typ = null;
   if (full.length >= 5) { const wv = full.map(x => R.infos[x].wins); R.typ = { n: full.length, med: Math.round(median(wv)), min: Math.min(...wv), max: Math.max(...wv), medScore: median(full.map(x => R.infos[x].score)) }; }
@@ -2916,6 +2940,7 @@ async function shareSlide() {
 
 /* ============================================================
    MOOD & ENERGY (the card under the daily note)
+   Required to finish a check-in (from settings.moodFrom on); optional on older days.
    ============================================================ */
 const MOOD_WORDS = ['Rough', 'Low', 'Okay', 'Good', 'Great'];
 const ENERGY_WORDS = ['Drained', 'Low', 'Steady', 'Good', 'Charged'];
@@ -2939,16 +2964,22 @@ function ratingBtn(kind, n, cur) {
   return '<button type="button" class="rate-b' + (sel ? ' sel' : '') + '" style="--rc:' + col + '" data-act="rate" data-kind="' + kind + '" data-v="' + n + '" aria-pressed="' + sel + '" aria-label="' + (kind === 'mood' ? 'Mood' : 'Energy') + ' ' + n + ' of 5, ' + words[n - 1] + '">' + (kind === 'mood' ? faceSVG(n) : barsSVG(n)) + '</button>';
 }
 function renderMood(k) {
-  const rec = state.days[k] || {}, m = rec.mood || 0, e = rec.energy || 0, whose = k === todayKey() ? 'today' : 'that day';
+  const rec = state.days[k] || {}, m = rec.mood || 0, e = rec.energy || 0, whose = k === todayKey() ? 'today' : 'that day', info = dayInfo(k);
+  const required = info.need > 0, glow = required && info.answered === info.total && info.ratedN < info.need;   // lights up once the questions are done
   const row = (kind, label, cur, words) => '<div class="rate-row"><div class="rate-l"><span>' + label + '</span><em>' + (cur ? words[cur - 1] : '') + '</em></div><div class="rate-bs">' + [1, 2, 3, 4, 5].map(n => ratingBtn(kind, n, cur)).join('') + '</div></div>';
-  $('#qmood').innerHTML = '<div class="mood-card"><div class="mc-h"><b>How did ' + whose + ' feel?</b><span>Optional</span></div>' + row('mood', 'Mood', m, MOOD_WORDS) + row('energy', 'Energy', e, ENERGY_WORDS) + '</div>';
+  $('#qmood').innerHTML = '<div class="mood-card' + (glow ? ' need' : '') + '"><div class="mc-h"><b>How did ' + whose + ' feel?</b><span class="' + (required ? 'req' : '') + '">' + (required ? 'Required' : 'Optional') + '</span></div>' + row('mood', 'Mood', m, MOOD_WORDS) + row('energy', 'Energy', e, ENERGY_WORDS) + '</div>';
 }
 function setRating(kind, v) {
-  const day = ensureDay(viewKey), cleared = day[kind] === v;
+  const before = dayInfo(viewKey), day = ensureDay(viewKey), cleared = day[kind] === v;
   if (cleared) delete day[kind]; else day[kind] = v;
-  save(); renderMood(viewKey);
+  const after = dayInfo(viewKey);
+  if (after.complete && !before.complete) { day.done = Date.now(); after.done = day.done; }
+  if (!after.complete) day.done = null;
+  save(); renderMood(viewKey); updateProgress(after, true);
   const sel = $('#qmood .rate-b.sel[data-kind="' + kind + '"]'); if (sel) sel.classList.add('pop');
-  Sound.play(cleared ? 'clear' : 'tick');
+  if (after.complete && !before.complete) {   // the last thing left was the rating: that finishes the check-in
+    Sound.play('done'); burst(); toast('Check-in logged ✓'); checkMilestones(true); setTimeout(() => { const l = $('#qfoot .logged'); if (l) scrollInto(l, 'nearest'); }, 250);
+  } else Sound.play(cleared ? 'clear' : 'tick');
 }
 
 /* ============================================================
@@ -2958,16 +2989,24 @@ const icoFilter = '<svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/><
 const icoSkipAll = '<svg viewBox="0 0 24 24"><path d="M5 5l7 7-7 7M13 5l7 7-7 7"/></svg>';
 const icoDownArrow = '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
 function renderTools(info) {
-  const el = $('#qtools'), left = info.total - info.answered;
+  const el = $('#qtools'), left = info.total - info.answered, needRate = info.need - info.ratedN;
   if (!info.total || (left === 0 && !ui.only)) el.innerHTML = '';
   else el.innerHTML = '<div class="tools"><button type="button" class="tool' + (ui.only ? ' on' : '') + '" data-act="toggleOnly" aria-pressed="' + ui.only + '">' + icoFilter + (ui.only ? 'Show all' : 'Unanswered') + (left && !ui.only ? ' <b>' + left + '</b>' : '') + '</button>' +
     (left ? '<button type="button" class="tool" data-act="skipRest">' + icoSkipAll + 'Skip the rest</button>' : '') + '</div>';
-  const j = $('#jump'); if (j) { j.classList.toggle('show', left > 0 && info.total > 0); j.disabled = !(left > 0); j.innerHTML = icoDownArrow + 'Next <em>' + left + '</em>'; }
+  const j = $('#jump');
+  if (j) {
+    const show = info.total > 0 && (left > 0 || needRate > 0);
+    j.classList.toggle('show', show); j.disabled = !show;
+    j.innerHTML = icoDownArrow + (left > 0 ? 'Next <em>' + left + '</em>' : 'Rate ' + (viewKey === todayKey() ? 'today' : 'this day'));
+  }
 }
 function toggleOnly() { ui.only = !ui.only; Sound.play('tick'); renderCheckin('enter'); }
 function jumpNext() {
   const sc = $('#checkinScroll'), rows = $$('#qlist .q').filter(r => !r.classList.contains('w') && !r.classList.contains('l') && !r.classList.contains('s'));
-  if (!rows.length) return;
+  if (!rows.length) {   // every question is answered: the rating card is what's left
+    const c = $('#qmood .mood-card'); if (c) { scrollInto(c, 'center'); Sound.play('tick'); }
+    return;
+  }
   const top = sc.getBoundingClientRect().top, target = rows.find(r => r.getBoundingClientRect().top > top + 28) || rows[0];   // next one below the top of the screen, wrapping to the first
   sc.scrollTo({ top: Math.max(0, sc.scrollTop + (target.getBoundingClientRect().top - top) - 12), behavior: 'smooth' });
   target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1200);
@@ -2975,7 +3014,7 @@ function jumpNext() {
 }
 function skipRestAsk() {
   const info = dayInfo(viewKey), left = info.total - info.answered; if (left <= 0) return;
-  confirmSheet('Skip the rest?', left + ' unanswered question' + (left === 1 ? '' : 's') + ' will be marked Skip (“doesn’t apply today”). Your check-in completes, and your score and streaks aren’t affected. You can still change any answer afterwards.', 'Skip ' + left, () => applySkipRest());
+  confirmSheet('Skip the rest?', left + ' unanswered question' + (left === 1 ? '' : 's') + ' will be marked Skip (“doesn’t apply today”). Your score and streaks aren’t affected. You can still change any answer afterwards.' + (info.need ? ' You’ll still rate mood and energy to finish the check-in.' : ''), 'Skip ' + left, () => applySkipRest());
 }
 function applySkipRest() {
   const k = viewKey, before = dayInfo(k), day = ensureDay(k); let n = 0;
@@ -2987,8 +3026,9 @@ function applySkipRest() {
     const q = state.questions.find(x => x.id === row.dataset.id); if (!q) return; const v = day.a[q.id];
     row.className = 'q ' + rowCls(q, v); $$('.yb', row).forEach(b => { const bv = Number(b.dataset.a); b.className = ybCls(q, bv, v); b.setAttribute('aria-pressed', bv === v); });
   });
-  updateProgress(after, true);
-  if (after.complete && !before.complete) { Sound.play('done'); burst(); toast(n + ' skipped · check-in logged ✓'); checkMilestones(true); } else { Sound.play('skip'); toast(n + ' skipped'); }
+  updateProgress(after, true); renderMood(k);
+  if (after.complete && !before.complete) { Sound.play('done'); burst(); toast(n + ' skipped · check-in logged ✓'); checkMilestones(true); }
+  else { Sound.play('skip'); if (!nudgeRating(after)) toast(n + ' skipped'); }
 }
 
 /* ============================================================
@@ -3216,6 +3256,7 @@ function loadDemo() {
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
   const base = {}; state.questions.forEach(q => base[q.id] = 0.3 + rnd() * 0.65);
   const t = todayKey();
+  state.settings.moodFrom = t;   // the demo's history has gaps in its mood ratings, so only "today" requires them
   for (let i = 1; i <= 364; i++) {
     const k = addDays(t, -i); if (rnd() < 0.1) continue;
     const dow = parseKey(k).getDay(), wk = dow === 0 || dow === 6, mood = 0.8 + rnd() * 0.35 + (i < 40 ? 0.1 : 0), a = {};
