@@ -176,7 +176,7 @@ function normalize(s) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
       const d = s.days[k]; if (!d || typeof d.a !== 'object' || !d.a) return;
       const a = {}; Object.keys(d.a).forEach(id => { const v = d.a[id]; if (v === 1 || v === 0 || v === 2) a[id] = v; });
-      const dd = { a, done: d.done || null }; if (typeof d.note === 'string' && d.note.trim()) dd.note = d.note.slice(0, 500);
+      const dd = { a, done: d.done || null }; if (typeof d.note === 'string' && d.note.trim()) dd.note = d.note.slice(0, 500); if (d.photo === true) dd.photo = true;
       [['mood', d.mood], ['energy', d.energy]].forEach(([key, val]) => { val = Math.round(Number(val)); if (val >= 1 && val <= 5) dd[key] = val; });
       out.days[k] = dd;
     });
@@ -373,7 +373,7 @@ function renderCheckin(anim) {
   void list.offsetWidth;
   if (anim) list.classList.add(anim === 'enter' ? 'enter' : anim);
   updateProgress(info, false);
-  renderNote(k); renderMood(k); renderBanner(); renderBackupBanner(); renderMemory();
+  renderNote(k); renderMood(k); renderPhoto(k); renderBanner(); renderBackupBanner(); renderMemory();
   $('#checkinScroll').scrollTop = 0;
 }
 const ybCls = (q, b, v) => 'yb ' + (b === 1 ? 'yes' : b === 0 ? 'no' : 'skip') + (b === v ? ' sel ' + (b === 2 ? 'skp' : b === q.good ? 'win' : 'loss') : '');
@@ -819,6 +819,7 @@ const icoCopy = '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="1
 const icoPaste = '<svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM7 6H6a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 006 20h12a1.5 1.5 0 001.5-1.5v-11A1.5 1.5 0 0018 6h-1M8 12h8M8 16h5"/></svg>';
 
 function renderSettings() {
+  Photos.warm();   // get the selfies ready so the backup export is instant
   const s = state.settings, dayCount = Object.keys(state.days).filter(k => Object.keys(state.days[k].a).length).length;
   const bk = s.lastBackup ? 'Last backup: ' + new Date(s.lastBackup).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) + '.' : 'You haven’t made a backup yet.';
   let h = '<div class="sect">Color theme</div><div class="themes">' + THEMES.map(t =>
@@ -834,28 +835,29 @@ function renderSettings() {
     '<button type="button" class="btn primary" data-act="export">' + icoUp + 'Export backup file</button>' +
     '<button type="button" class="btn" data-act="importFile">' + icoDown + 'Import from file</button>' +
     '<div class="btns two"><button type="button" class="btn" data-act="copyBackup">' + icoCopy + 'Copy</button><button type="button" class="btn" data-act="importPaste">' + icoPaste + 'Paste</button></div></div>' +
-    '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. On iPhone, choose “Save to Files” in the share sheet.</div></div>';
-  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.3</div>';
+    '<div class="meta">' + bk + ' Backups include all your questions (the ones you add, remove or reorder too), every answer, note, mood and energy rating, your trophies and your settings. Restoring also adds any newer starter questions. Your data lives only on this phone — <b style="color:var(--text)">' + dayCount + ' day' + (dayCount === 1 ? '' : 's') + '</b> and <b style="color:var(--text)">' + state.questions.filter(isActive).length + ' questions</b> right now. ' + selfieMeta() + 'On iPhone, choose “Save to Files” in the share sheet.</div></div>';
+  h += '<div class="sect">Danger zone</div><div class="card"><button type="button" class="btn danger" data-act="erase">Erase all data</button></div><div class="about">Done · v2.4</div>';
   $('#settingsScroll').innerHTML = h;
 }
-function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.3', settings: state.settings }; }
+function backupPayload() { return { app: 'Done', version: 1, exportedAt: new Date().toISOString(), questions: state.questions, days: state.days, milestones: state.milestones, recapSeen: state.recapSeen, seedV: state.seedV, seedSeen: state.seedSeen, appVersion: '2.4', settings: state.settings }; }
 function markBackup() { save(); if (tab === 'settings') renderSettings(); renderBackupBanner(); }
 async function exportBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();   // stamped first so the file itself carries the right date
-  const json = JSON.stringify(backupPayload(), null, 2), name = 'Done-backup-' + todayKey() + '.json';
+  const payload = backupPayload(), ph = await Photos.all(), np = Object.keys(ph).length; if (np) payload.photos = ph;   // selfies ride along inside the file
+  const json = np ? JSON.stringify(payload) : JSON.stringify(payload, null, 2), name = 'Done-backup-' + todayKey() + '.json', withN = np ? ' with ' + np + ' selfie' + (np === 1 ? '' : 's') : '';
   try {
     const file = new File([json], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Done backup' }); markBackup(); toast('Backup exported'); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Done backup' }); markBackup(); toast('Backup exported' + withN); return; }
   } catch (e) { if (e && e.name === 'AbortError') { state.settings.lastBackup = prev; return; } }
   try {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = name;
-    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); markBackup(); toast('Backup saved');
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); markBackup(); toast('Backup saved' + withN);
   } catch (e) { state.settings.lastBackup = prev; toast('Couldn’t save — try Copy instead'); }
 }
 async function copyBackup() {
   const prev = state.settings.lastBackup; state.settings.lastBackup = Date.now();
   const json = JSON.stringify(backupPayload());
-  try { await navigator.clipboard.writeText(json); markBackup(); toast('Backup copied to clipboard'); }
+  try { await navigator.clipboard.writeText(json); markBackup(); toast(countSelfies() ? 'Copied. Selfies aren’t included; use Export' : 'Backup copied to clipboard'); }
   catch (e) {
     const sheet = openSheet('<h2>Copy backup</h2><p class="sub">Select all the text below, copy it, and save it somewhere safe (Notes works well).</p><textarea class="field" id="cpTxt" readonly></textarea><div class="btns"><button type="button" class="btn" data-act="closeSheet">Done</button></div>');
     const t = $('#cpTxt', sheet); t.value = json; t.focus(); t.select(); markBackup();
@@ -864,16 +866,17 @@ async function copyBackup() {
 function parseBackup(text) {
   let o; try { o = JSON.parse(text); } catch (e) { throw new Error('That doesn’t look like a Done backup.'); }
   if (!o || !Array.isArray(o.questions) || typeof o.days !== 'object') throw new Error('That file isn’t a Done backup.');
-  const s = normalize(o); if (!s.questions.length) throw new Error('The backup has no questions in it.'); return s;
+  const s = normalize(o); s.photos = Photos.clean(o.photos); if (!s.questions.length) throw new Error('The backup has no questions in it.'); return s;
 }
 function offerImport(text) {
   let inc; try { inc = parseBackup(text); } catch (e) { toast(e.message); return; }
+  const ph = inc.photos || {}, pn = Object.keys(ph).length; delete inc.photos;
   const n = Object.keys(inc.days).length, customQs = inc.questions.filter(q => !SEED.some(r => r[0] === q.id)).length;
-  const sheet = openSheet('<h2>Import this backup?</h2><p class="sub">It contains <b>' + inc.questions.length + ' questions</b>' + (customQs ? ' (' + customQs + ' of your own)' : '') + ' and <b>' + n + ' day' + (n === 1 ? '' : 's') + '</b> of check-ins.</p>' +
+  const sheet = openSheet('<h2>Import this backup?</h2><p class="sub">It contains <b>' + inc.questions.length + ' questions</b>' + (customQs ? ' (' + customQs + ' of your own)' : '') + ' and <b>' + n + ' day' + (n === 1 ? '' : 's') + '</b> of check-ins' + (pn ? ' and <b>' + pn + ' selfie' + (pn === 1 ? '' : 's') + '</b>' : '') + '.</p>' +
     '<div class="btns"><button type="button" class="btn primary" id="imRep">Replace everything on this phone</button><button type="button" class="btn" id="imMerge">Merge with what’s here</button><button type="button" class="btn" data-act="closeSheet">Cancel</button></div>' +
     '<div class="meta">Merge keeps both sets of days; if the same answer exists in both, the backup wins.</div>');
-  $('#imRep', sheet).addEventListener('click', () => { state = inc; afterImport('Backup restored'); });
-  $('#imMerge', sheet).addEventListener('click', () => {
+  $('#imRep', sheet).addEventListener('click', async () => { state = inc; const pc = await importPhotos(ph, true); afterImport('Backup restored' + (pc ? ' · ' + pc + ' selfie' + (pc === 1 ? '' : 's') : '')); });
+  $('#imMerge', sheet).addEventListener('click', async () => {
     let prev = -1;   // keep the backup's order: new questions go right after the one before them
     inc.questions.forEach(q => { const i = state.questions.findIndex(x => x.id === q.id); if (i >= 0) { state.questions[i] = q; prev = i; } else { state.questions.splice(prev + 1, 0, q); prev++; } });
     state.seedSeen = Array.from(new Set([].concat(state.seedSeen || [], inc.seedSeen || [])));
@@ -883,7 +886,8 @@ function offerImport(text) {
       if (s.note) l.note = s.note; if (s.mood) l.mood = s.mood; if (s.energy) l.energy = s.energy;
     });
     state.milestones = Object.assign({}, state.milestones || {}, inc.milestones || {}); Object.assign(state.recapSeen, inc.recapSeen || {});
-    afterImport('Backup merged');
+    const pc = await importPhotos(ph, false);
+    afterImport('Backup merged' + (pc ? ' · ' + pc + ' selfie' + (pc === 1 ? '' : 's') : ''));
   });
 }
 function afterImport(msg) {
@@ -2474,7 +2478,7 @@ const XP_FONT = 'ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont
 function showPhotoSheet(blob, name, heading, sub, tall) {
   if (xp.url) URL.revokeObjectURL(xp.url);
   xp.url = URL.createObjectURL(blob); xp.name = name; xp.title = heading;
-  try { xp.file = new File([blob], name, { type: 'image/png' }); } catch (e) { xp.file = null; }
+  try { xp.file = new File([blob], name, { type: blob.type || 'image/png' }); } catch (e) { xp.file = null; }
   openSheet('<h2>' + esc(heading) + '</h2><p class="sub">' + sub + '</p>' +
     '<div class="xp-prev' + (tall ? ' tall' : '') + '"><img id="xpImg" alt="' + esc(heading) + '" src="' + xp.url + '"></div>' +
     '<div class="btns"><button type="button" class="btn primary" data-act="xpSave">' + icoDown + 'Save to Photos</button><button type="button" class="btn" data-act="closeSheet">Done</button></div>' +
@@ -3067,29 +3071,32 @@ function memoriesFor(k) {
   MEM_OFFSETS.forEach(o => {
     const mk = o[1](k); if (mk >= k) return; const rec = state.days[mk]; if (!rec) return;
     const inf = dayInfo(mk), m = rated(mk, 'mood'), e = rated(mk, 'energy');
-    if (!(inf.any || rec.note || m || e)) return;
-    out.push({ k: mk, label: o[0], inf, note: rec.note || '', mood: m, energy: e });
+    if (!(inf.any || rec.note || m || e || rec.photo)) return;
+    out.push({ k: mk, label: o[0], inf, note: rec.note || '', mood: m, energy: e, photo: !!rec.photo });
   });
   return out;
 }
-function renderMemory() {
+function renderMemory() { renderMemory0(); hydratePhotos($('#qmem')); }
+const memIco = p => p.photo ? '<span class="rcc-ico thumb"><img data-ph="' + p.k + '" alt=""></span>' : '<span class="rcc-ico"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg></span>';
+function renderMemory0() {
   const el = $('#qmem'); if (!el) return;
   if (!state.settings.memories || state.settings.memHidden === viewKey) { el.innerHTML = ''; return; }
   const mems = memoriesFor(viewKey); if (!mems.length) { el.innerHTML = ''; return; }
   const pick = mems.slice().reverse().find(m => m.note) || mems[mems.length - 1], isToday = viewKey === todayKey();
   const clip = s => s.length > 90 ? s.slice(0, 87) + '…' : s;
   const sub = pick.note ? '“' + clip(pick.note) + '”' : (pick.inf.any ? pct(pick.inf.score) + '% of habits won' : 'You rated that day') + (pick.mood ? ' · mood ' + MOOD_WORDS[pick.mood - 1].toLowerCase() : '');
-  el.innerHTML = '<div class="mem"><button type="button" class="mem-main" data-act="memOpen"><span class="rcc-ico"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg></span><span class="rcc-t"><b>' + pick.label + (isToday ? ' ago today' : ' earlier') + '</b><small>' + esc(sub) + '</small></span>' +
+  el.innerHTML = '<div class="mem"><button type="button" class="mem-main" data-act="memOpen">' + memIco(pick) + '<span class="rcc-t"><b>' + pick.label + (isToday ? ' ago today' : ' earlier') + '</b><small>' + esc(sub) + '</small></span>' +
     (mems.length > 1 ? '<span class="mem-more">+' + (mems.length - 1) + ' more</span>' : '') + '</button>' +
     '<button type="button" class="banner-x" data-act="memX" aria-label="Hide memories for this day"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>';
 }
 function memoryRow(m, isToday) {
   const d = parseKey(m.k);
   return '<button type="button" class="mem-row" data-act="memGo" data-day="' + m.k + '"><div class="mem-h"><b>' + m.label + (isToday ? ' ago' : ' earlier') + '</b><span>' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(m.k, true) + '</span></div>' +
-    '<div class="mem-pills">' + (m.inf.any ? '<span class="pill">' + pct(m.inf.score) + '% won</span>' : '') + (m.mood ? faceIcon(m.mood) : '') + (m.energy ? barsIcon(m.energy) : '') + '</div>' +
+    (m.photo ? '<img class="mem-img" data-ph="' + m.k + '" alt="">' : '') + '<div class="mem-pills">' + (m.inf.any ? '<span class="pill">' + pct(m.inf.score) + '% won</span>' : '') + (m.mood ? faceIcon(m.mood) : '') + (m.energy ? barsIcon(m.energy) : '') + '</div>' +
     (m.note ? '<p>' + esc(m.note) + '</p>' : '') + '</button>';
 }
-function memoryOpen() {
+function memoryOpen() { memoryOpen0(); hydratePhotos($('#sheets')); }
+function memoryOpen0() {
   const mems = memoriesFor(viewKey); if (!mems.length) return; const isToday = viewKey === todayKey();
   openSheet('<h2>On this day</h2><p class="sub">' + (isToday ? 'Looking back from today. Tap a day to open it.' : 'Looking back from ' + esc(fmtDate(viewKey, true)) + '. Tap a day to open it.') + '</p><div class="mem-list">' + mems.slice().reverse().map(m => memoryRow(m, isToday)).join('') + '</div><div class="btns"><button type="button" class="btn" data-act="closeSheet">Close</button></div>');
 }
@@ -3139,9 +3146,10 @@ function highlight(text, words) {
 function findItem(k, words) {
   const rec = state.days[k], inf = dayInfo(k), d = parseKey(k), m = rated(k, 'mood'), e = rated(k, 'energy'), note = rec.note || '';
   return '<button type="button" class="fd-item" data-act="fdGo" data-day="' + k + '"><div class="fd-h"><b>' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true) + '</b>' + (inf.any ? '<span class="pill">' + pct(inf.score) + '%</span>' : '') + (m ? faceIcon(m) : '') + (e ? barsIcon(e) : '') + '</div>' +
-    (note ? '<p>' + highlight(note, words) + '</p>' : '<p class="none">No note</p>') + '</button>';
+    (rec.photo ? '<img class="fd-img" data-ph="' + k + '" alt="">' : '') + (note ? '<p>' + highlight(note, words) + '</p>' : '<p class="none">No note</p>') + '</button>';
 }
-function renderFindResults() {
+function renderFindResults() { renderFindResults0(); hydratePhotos($('#fdRes')); }
+function renderFindResults0() {
   const box = $('#fdRes'); if (!box) return;
   const keys = findResults(), words = findWords(), filtered = !!fs.q.trim() || fs.mood !== 'all';
   if (!keys.length) {
@@ -3153,6 +3161,139 @@ function renderFindResults() {
 }
 
 /* ============================================================
+   SELFIE OF THE DAY (optional, at the end of the check-in)
+   Photos are too big for localStorage, so they live in IndexedDB on the phone.
+   They're shrunk to about 1000 px JPEGs (roughly 100 KB each) and travel inside
+   "Export backup file". Each day only records a tiny "has a selfie" flag.
+   ============================================================ */
+const Photos = {
+  mem: new Map(), db: null, _p: null, full: false,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    if (!persist || !window.indexedDB) return Promise.resolve(null);
+    if (this._p) return this._p;
+    this._p = new Promise(res => {
+      try {
+        const up = rq => { rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains('p')) rq.result.createObjectStore('p'); }; rq.onerror = rq.onblocked = () => res(null); };
+        const rq = indexedDB.open('done-photos'); up(rq);   // no version number: works whatever version the phone already has
+        rq.onsuccess = () => {
+          const db = rq.result;
+          if (db.objectStoreNames.contains('p')) { this.db = db; res(db); return; }
+          const v = db.version + 1; db.close();   // an empty database with no photo shelf: add the shelf
+          const r2 = indexedDB.open('done-photos', v); up(r2); r2.onsuccess = () => { this.db = r2.result; res(this.db); };
+        };
+      } catch (e) { res(null); }
+    });
+    return this._p;
+  },
+  run(mode, fn) {
+    return this.open().then(db => !db ? undefined : new Promise(res => {
+      let out;
+      try { const t = db.transaction('p', mode); out = fn(t.objectStore('p')); t.oncomplete = () => res(out && 'result' in out ? out.result : true); t.onerror = t.onabort = () => res(undefined); }
+      catch (e) { res(undefined); }
+    }));
+  },
+  async get(k) {
+    if (this.mem.has(k)) return this.mem.get(k);
+    const r = await this.run('readonly', s => s.get(k));
+    if (typeof r === 'string') { this.mem.set(k, r); return r; }
+    return null;
+  },
+  async put(k, url) { this.mem.set(k, url); const ok = await this.run('readwrite', s => { s.put(url, k); }); return ok === true || !persist; },
+  async putMany(map) { Object.keys(map).forEach(k => this.mem.set(k, map[k])); const ok = await this.run('readwrite', s => { Object.keys(map).forEach(k => s.put(map[k], k)); }); return ok === true || !persist; },
+  async del(k) { this.mem.delete(k); await this.run('readwrite', s => { s.delete(k); }); },
+  async clear() { this.mem.clear(); this.full = false; await this.run('readwrite', s => { s.clear(); }); },
+  async keys() { const set = new Set(this.mem.keys()); const r = await this.run('readonly', s => s.getAllKeys()); if (Array.isArray(r)) r.forEach(k => set.add(k)); return set; },
+  async all() {
+    if (!this.full) {
+      const vals = await this.run('readonly', s => s.getAll()), ks = await this.run('readonly', s => s.getAllKeys());
+      if (Array.isArray(vals) && Array.isArray(ks)) ks.forEach((k, i) => { if (typeof vals[i] === 'string' && !this.mem.has(k)) this.mem.set(k, vals[i]); });
+      this.full = true;
+    }
+    const out = {}; this.mem.forEach((u, k) => { out[k] = u; }); return out;
+  },
+  warm() { return this.all().catch(() => {}); },
+  clean(o) {
+    const out = {}; if (!o || typeof o !== 'object') return out;
+    Object.keys(o).forEach(k => { const u = o[k]; if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof u === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(u)) out[k] = u; });
+    return out;
+  },
+  // make every day's "has a selfie" flag match the photos actually stored
+  async syncFlags() {
+    const ks = await this.keys();
+    Object.keys(state.days).forEach(k => { if (state.days[k].photo && !ks.has(k)) delete state.days[k].photo; });
+    ks.forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k)) ensureDay(k).photo = true; });
+    save();
+  }
+};
+const countSelfies = () => Object.keys(state.days).filter(k => state.days[k].photo).length;
+function selfieMeta() {
+  const n = countSelfies();
+  return n ? 'You have <b style="color:var(--text)">' + n + ' selfie' + (n === 1 ? '' : 's') + '</b> saved on this phone. “Export backup file” includes them; Copy and Paste backups don’t. ' : 'Selfies are included when you export a backup file. ';
+}
+// bring photos in from a backup. replace = wipe what's here first (only when the backup actually has selfies)
+async function importPhotos(map, replace) {
+  const n = Object.keys(map || {}).length;
+  if (replace && n) await Photos.clear();
+  if (n) await Photos.putMany(map);
+  await Photos.syncFlags();
+  return n;
+}
+function dataUrlToBlob(u) {
+  const i = u.indexOf(','), head = u.slice(5, i), bin = atob(u.slice(i + 1)), arr = new Uint8Array(bin.length);
+  for (let j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+  return new Blob([arr], { type: head.split(';')[0] || 'image/jpeg' });
+}
+function shrinkImage(file, max, q) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      try {
+        const nw = im.naturalWidth || im.width, nh = im.naturalHeight || im.height, sc = Math.min(1, max / Math.max(nw, nh)), w = Math.max(1, Math.round(nw * sc)), h = Math.max(1, Math.round(nh * sc));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0, w, h);
+        res(cv.toDataURL('image/jpeg', q));
+      } catch (e) { rej(e); } finally { URL.revokeObjectURL(url); }
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('bad image')); };
+    im.src = url;
+  });
+}
+const ph = { target: null };
+const icoCamera = '<svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 016.5 6h1.2l1.1-1.6A1.5 1.5 0 0110 3.8h4a1.5 1.5 0 011.2.6L16.3 6h1.2A2.5 2.5 0 0120 8.5v8a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg>';
+function hydratePhotos(root) {
+  $$('[data-ph]', root || document).forEach(im => { const k = im.dataset.ph; Photos.get(k).then(u => { if (u && im.isConnected) im.src = u; }); });
+}
+function renderPhoto(k) {
+  const el = $('#qphoto'); if (!el) return;
+  const has = !!(state.days[k] && state.days[k].photo), whose = k === todayKey() ? 'today' : 'that day';
+  el.innerHTML = '<div class="photo-card"><div class="ph-h"><b>Selfie of the day</b><span>Optional</span></div>' + (has
+    ? '<button type="button" class="ph-img" data-act="phView" aria-label="View selfie"><img data-ph="' + k + '" alt="Your selfie"></button><div class="btns two"><button type="button" class="btn" data-act="phCam">' + icoCamera + 'Retake</button><button type="button" class="btn danger" data-act="phRemove">Remove</button></div>'
+    : '<div class="ph-empty">' + icoCamera + '<span>A photo to remember ' + whose + ' by. Totally optional.</span></div><div class="btns two"><button type="button" class="btn primary" data-act="phCam">' + icoCamera + 'Take selfie</button><button type="button" class="btn" data-act="phPick">Choose photo</button></div>') + '</div>';
+  if (has) hydratePhotos(el);
+}
+async function phHandle(file, k) {
+  if (!file || !k) return;
+  try {
+    const url = await shrinkImage(file, 1000, 0.78), ok = await Photos.put(k, url);
+    ensureDay(k).photo = true; save();
+    toast(ok ? 'Selfie saved' : 'Saved for now, but this browser won’t keep it'); Sound.play('add');
+  } catch (e) { toast('Couldn’t read that photo'); return; }
+  if (tab === 'checkin' && viewKey === k) { renderPhoto(k); setTimeout(() => { const c = $('#qphoto .photo-card'); if (c) scrollInto(c, 'nearest'); }, 120); }
+}
+async function phView(k) {
+  const u = await Photos.get(k); if (!u) { toast('That selfie isn’t on this phone'); return; }
+  const d = parseKey(k); showPhotoSheet(dataUrlToBlob(u), 'Done-selfie-' + k + '.jpg', 'Selfie · ' + WEEKDAYS[d.getDay()].slice(0, 3) + ', ' + fmtDate(k, true), 'Tap <b>Save to Photos</b> to keep a copy in your library.', true);
+}
+function phRemoveAsk(k) {
+  confirmSheet('Remove this selfie?', 'It’s deleted from this phone. If it’s in a backup file you exported earlier, it stays there.', 'Remove selfie', async () => {
+    await Photos.del(k); if (state.days[k]) delete state.days[k].photo; save(); Sound.play('remove'); toast('Selfie removed');
+    if (tab === 'checkin' && viewKey === k) renderPhoto(k);
+  }, true);
+}
+[['#phCamIn'], ['#phPickIn']].forEach(a => $(a[0]).addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; phHandle(f, ph.target || viewKey); ph.target = null; }));
+
+/* ============================================================
    EVENTS
    ============================================================ */
 const actions = {
@@ -3162,6 +3303,10 @@ const actions = {
   today: () => { viewKey = todayKey(); followToday = true; renderCheckin('slide-r'); Sound.play('tick'); },
   answer: el => setAnswer(el.closest('.q'), Number(el.dataset.a)),
   rate: el => setRating(el.dataset.kind, Number(el.dataset.v)),
+  phCam: () => { ph.target = viewKey; $('#phCamIn').click(); },
+  phPick: () => { ph.target = viewKey; $('#phPickIn').click(); },
+  phView: () => phView(viewKey),
+  phRemove: () => phRemoveAsk(viewKey),
   toggleOnly: () => toggleOnly(),
   skipRest: () => skipRestAsk(),
   jumpNext: () => jumpNext(),
@@ -3186,7 +3331,7 @@ const actions = {
   importFile: () => $('#fileIn').click(),
   importPaste: () => pasteSheet(),
   erase: () => confirmSheet('Erase everything?', 'This deletes all your check-ins and resets your questions to the starter list. Export a backup first if you might want it back.', 'Erase all data', () => {
-    state = freshState(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
+    state = freshState(); Photos.clear(); save(); flush(); applyTheme(state.settings.theme, true); viewKey = todayKey(); followToday = true; renderSettings(); renderCheckin(); toast('All clear — fresh start');
   }, true),
   closeSheet: () => closeSheet(),
   hxPick: el => { tr.habit = el.dataset.id; Sound.play('tick'); updateExplorer(); },
@@ -3299,6 +3444,6 @@ if (newQs) setTimeout(() => toast(newQs + (newQs === 1 ? ' new question' : ' new
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__done = { go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
+window.__done = { Photos, go, openDay, state: () => state, tr, rc, ui, fs, openRecap, checkMilestones, evalMilestones, showCelebration, buildRecap, buildSlides, pendingRecap, migrateSeed, exportMosaic, renderMosaicCanvas, renderSlideCanvas, shareSlide, dayInfo, habitStreaks,
   backupDue, memoriesFor, findResults, ratingStats, moodDrivers, moodVsScore, weekdayMood, moodBuckets, an: { keystones, soleMisses, bounceBack, weekdayRates, catRates, checkinTimes, habitRuns, noteStats, longestGap, extremeDays, dayParts, rowsFor, deepKeys, endStreak, habitPairs, runsAround, biggestSwings } };
 })();

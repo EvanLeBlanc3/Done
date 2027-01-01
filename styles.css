@@ -810,3 +810,20 @@ textarea.field{min-height:150px;font-size:14px;font-family:ui-monospace,Menlo,mo
 .rc-leg i{width:16px;height:4px;border-radius:2px;display:block}
 .rc-row .rk.up2{opacity:1;color:#b9f5cf}
 .rc-row .rk.dn2{opacity:1;color:#ffc2c2}
+
+/* ============================================================
+   v2.4 — selfie of the day
+   ============================================================ */
+.photo-card{background:var(--surface);border-radius:20px;padding:14px;margin-top:12px;box-shadow:var(--shadow)}
+.ph-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.ph-h b{font-size:15px;font-weight:800}
+.ph-h span{font-size:12px;font-weight:700;color:var(--muted)}
+.ph-empty{display:flex;align-items:center;gap:12px;background:var(--surface2);border-radius:16px;padding:14px;margin-bottom:10px;font-size:13.5px;font-weight:600;color:var(--muted);line-height:1.35}
+.ph-empty svg{width:34px;height:34px;flex:none;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ph-img{display:block;width:100%;border-radius:18px;overflow:hidden;background:var(--surface2);aspect-ratio:4/5;max-height:340px;margin-bottom:10px}
+.ph-img img{width:100%;height:100%;object-fit:cover;display:block}
+.photo-card .btns{margin-top:0}
+.photo-card .btn{padding:12px 10px;font-size:14.5px}
+.rcc-ico.thumb{overflow:hidden;padding:0}
+.rcc-ico.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.mem-img,.fd-img{display:block;width:100%;max-height:220px;object-fit:cover;border-radius:14px;margin-top:8px;background:var(--surface2)}

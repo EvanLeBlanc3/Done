@@ -54,6 +54,7 @@
         <div id="qlist"></div>
         <div id="qnote"></div>
         <div id="qmood"></div>
+        <div id="qphoto"></div>
         <div id="qfoot"></div>
       </div>
       <button type="button" class="jump" id="jump" data-act="jumpNext" aria-label="Jump to the next unanswered question"></button>
@@ -112,6 +113,8 @@
   <div id="celebrate" role="dialog" aria-modal="true"></div>
   <div id="recap" role="dialog" aria-modal="true" aria-label="Recap"></div>
   <div id="toast" role="status"></div>
+  <input type="file" id="phCamIn" accept="image/*" capture="user" hidden>
+  <input type="file" id="phPickIn" accept="image/*" hidden>
   <input type="file" id="fileIn" accept=".json,application/json,text/plain" hidden>
 </div>
 <script src="app.js"></script>

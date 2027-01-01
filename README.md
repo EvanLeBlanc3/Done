@@ -1,4 +1,4 @@
-# Done (v2.3)
+# Done (v2.4)
 
 A daily check-in tracker for iPhone, hosted on GitHub Pages.
 
@@ -17,6 +17,7 @@ Your data is stored on the phone (not in GitHub), so updates never erase it.
 Use Settings -> Export backup file now and then.
 
 ## What's new
+- v2.4: Optional selfie of the day at the end of the check-in (take one or pick one). Selfies show up in Memories and search, and "Export backup file" now includes every selfie (Copy/Paste backups don't).
 - v2.3: Four new morning questions (shower, wash face, shave, cologne). "How did today feel?" is now required: a check-in only counts as done once mood and energy are rated (days before the update stay optional, so streaks are safe).
 - v2.2: ~20 new fun recap slides (typical day, weather report, report card, movie version and more).
 - v2.1: Trend lines, vs-last-period comparisons, consistency, personal bests and more recap slides.
